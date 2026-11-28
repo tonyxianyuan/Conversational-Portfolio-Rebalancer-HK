@@ -12,7 +12,7 @@ All fixtures are synthetic and contain no real client or market data. Each direc
 ## Hong Kong market conventions
 
 - All monetary values are in Hong Kong dollars (HKD); the base currency is `HKD`.
-- `market_data.assets[].board_lot_size` is required per asset. BUY quantities must be integer multiples of the board lot size; SELL may liquidate an odd-lot remainder (the holding modulo the board lot size) while whole-lot portions sell in board lots. Missing `board_lot_size` for a tradable asset yields `DATA_INSUFFICIENT`, never a default of 1.
+- `market_data.assets[].board_lot_size` is required per asset. BUY quantities must be integer multiples of the board lot size; SELL may liquidate an odd-lot remainder (the holding modulo the board lot size) while whole-lot portions sell in board lots. `board_lot_size` is a required field per asset, so an absent value fails schema validation with `INPUT_ERROR` and is never defaulted to 1.
 - Hong Kong does not tax capital gains on share disposals. The response carries `realized_gain_loss_summary` (informational) rather than a tax estimate; no `estimated_tax_*` field is produced and no tax amount is reported as zero.
 - Transaction costs are caller-supplied and must not be defaulted. The synthetic fee values below are illustrative placeholders, not production rates.
 
