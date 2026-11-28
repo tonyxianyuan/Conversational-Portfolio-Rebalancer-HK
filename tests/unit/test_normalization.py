@@ -13,7 +13,12 @@ from typing import Any
 import pytest
 
 from portfolio_rebalancer.models import PipelineFailure
-from portfolio_rebalancer.normalization import Universe, build_universe
+from portfolio_rebalancer.normalization import (
+    NormalizedPortfolio,
+    Universe,
+    build_portfolio,
+    build_universe,
+)
 from portfolio_rebalancer.validation import ValidatedInputs, validate_inputs
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -141,3 +146,48 @@ def test_examples_build_a_universe(example: str) -> None:
     assert isinstance(result, ValidatedInputs), result
 
     assert as_universe(build_universe(result)).tickers
+
+
+def portfolio_for(portfolio_state: dict[str, Any]) -> NormalizedPortfolio:
+    validated_inputs = validated(portfolio_state)
+    universe = as_universe(build_universe(validated_inputs))
+    result = build_portfolio(universe, validated_inputs)
+    assert isinstance(result, NormalizedPortfolio), result
+    return result
+
+
+def test_nav_and_weights_match_the_hand_computation() -> None:
+    portfolio = portfolio_for(document("portfolio_state.json"))
+
+    # 100 x 150 + 500 x 200 + 1000 x 80 + 10000 cash.
+    assert portfolio.nav_hkd == Decimal("205000")
+    assert portfolio.cash_hkd == Decimal("10000")
+    assert [position.ticker for position in portfolio.positions] == [
+        "AAA",
+        "BBB",
+        "CCC",
+    ]
+    assert [position.market_value_hkd for position in portfolio.positions] == [
+        Decimal("15000"),
+        Decimal("100000"),
+        Decimal("80000"),
+    ]
+    assert portfolio.positions[0].weight == Decimal("15000") / Decimal("205000")
+    assert portfolio.cash_weight == Decimal("10000") / Decimal("205000")
+
+    total = sum((position.weight for position in portfolio.positions), Decimal(0))
+    assert abs(total + portfolio.cash_weight - 1) <= Decimal("1e-8")
+
+
+def test_zero_nav_is_data_insufficient_not_input_error() -> None:
+    portfolio_state = document("portfolio_state.json")
+    portfolio_state["cash_hkd"] = 0.0
+    for position in portfolio_state["positions"]:
+        position["shares"] = 0
+
+    validated_inputs = validated(portfolio_state)
+    universe = as_universe(build_universe(validated_inputs))
+    failure = as_failure(build_portfolio(universe, validated_inputs))
+
+    assert failure.status == "DATA_INSUFFICIENT"
+    assert [error.code for error in failure.diagnostics] == ["ZERO_NAV"]

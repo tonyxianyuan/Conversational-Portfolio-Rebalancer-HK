@@ -42,6 +42,10 @@ class ErrorCode(StrEnum):
     DUPLICATE_TICKER = "DUPLICATE_TICKER"
     UNKNOWN_TICKER = "UNKNOWN_TICKER"
 
+    # Portfolio arithmetic (normalization stage).
+    ZERO_NAV = "ZERO_NAV"
+    BUDGET_IDENTITY_VIOLATED = "BUDGET_IDENTITY_VIOLATED"
+
     # Numerical invariants (numerical stage).
     INVALID_CORRELATION_MATRIX = "INVALID_CORRELATION_MATRIX"
 

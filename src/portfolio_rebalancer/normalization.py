@@ -52,6 +52,29 @@ class Universe:
     warnings: tuple[Diagnostic, ...] = field(default=())
 
 
+@dataclass(frozen=True)
+class NormalizedPosition:
+    """One holding valued in HKD, with its share of NAV."""
+
+    ticker: str
+    sector: str
+    shares: int
+    price_hkd: Decimal
+    market_value_hkd: Decimal
+    weight: Decimal
+
+
+@dataclass(frozen=True)
+class NormalizedPortfolio:
+    """The portfolio valued in Decimal, with recomputed weights."""
+
+    nav_hkd: Decimal
+    cash_hkd: Decimal
+    cash_weight: Decimal
+    positions: tuple[NormalizedPosition, ...]
+    universe: Universe
+
+
 def _assert_holdings_are_priced(
     portfolio: PortfolioState,
     universe: set[str],
@@ -201,4 +224,93 @@ def build_universe(validated: ValidatedInputs) -> Universe | PipelineFailure:
         sector_by_ticker=sector_by_ticker,
         benchmark_weights=weights,
         warnings=reconciled,
+    )
+
+
+def build_portfolio(
+    universe: Universe,
+    validated: ValidatedInputs,
+) -> NormalizedPortfolio | PipelineFailure:
+    """Value every holding in Decimal and recompute weights against NAV.
+
+    ``nav <= 0`` is ``DATA_INSUFFICIENT`` rather than ``INPUT_ERROR``: the
+    documents are well formed, they simply describe a portfolio with nothing to
+    divide by. Weights come from unrounded values, which is registered as an
+    assumption by the caller.
+    """
+
+    portfolio = validated.portfolio_state
+    prices = {
+        asset.ticker: to_decimal(asset.price_hkd)
+        for asset in validated.market_data.assets
+    }
+
+    cash = to_decimal(portfolio.cash_hkd)
+    valued = [
+        (
+            position,
+            prices[position.ticker],
+            prices[position.ticker] * position.shares,
+        )
+        for position in sorted(portfolio.positions, key=lambda item: item.ticker)
+    ]
+    nav = cash + sum((market_value for _, _, market_value in valued), Decimal(0))
+
+    if nav <= 0:
+        return PipelineFailure(
+            status="DATA_INSUFFICIENT",
+            diagnostics=(
+                Diagnostic(
+                    code=ErrorCode.ZERO_NAV,
+                    message=(
+                        "portfolio_state: total portfolio value is not positive, "
+                        "so position weights cannot be derived"
+                    ),
+                    field_path=None,
+                ),
+            ),
+        )
+
+    positions = tuple(
+        NormalizedPosition(
+            ticker=position.ticker,
+            sector=position.sector,
+            shares=int(position.shares),
+            price_hkd=price,
+            market_value_hkd=market_value,
+            weight=market_value / nav,
+        )
+        for position, price, market_value in valued
+    )
+    cash_weight = cash / nav
+
+    residual = abs(
+        sum((position.weight for position in positions), Decimal(0))
+        + cash_weight
+        - 1
+    )
+    weight_sum_tolerance = to_decimal(
+        validated.calculation_config.numerical_tolerances.weight_sum
+    )
+    if residual > weight_sum_tolerance:
+        return PipelineFailure(
+            status="NUMERICAL_ERROR",
+            diagnostics=(
+                Diagnostic(
+                    code=ErrorCode.BUDGET_IDENTITY_VIOLATED,
+                    message=(
+                        "portfolio_state: recomputed weights and cash weight "
+                        f"deviate from 1 by {residual}"
+                    ),
+                    field_path=None,
+                ),
+            ),
+        )
+
+    return NormalizedPortfolio(
+        nav_hkd=nav,
+        cash_hkd=cash,
+        cash_weight=cash_weight,
+        positions=positions,
+        universe=universe,
     )
