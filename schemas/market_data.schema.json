@@ -10,6 +10,7 @@
     "assets": {
       "type": "array",
       "minItems": 1,
+      "maxItems": 500,
       "items": {
         "type": "object",
         "additionalProperties": false,
@@ -17,11 +18,11 @@
         "properties": {
           "ticker": {"type": "string", "pattern": "^[A-Z0-9.-]{1,20}$"},
           "price_usd": {"type": "number", "exclusiveMinimum": 0},
-          "beta": {"type": "number"},
-          "expected_return_annual": {"type": ["number", "null"]},
-          "volatility_annual": {"type": ["number", "null"], "exclusiveMinimum": 0},
+          "beta": {"type": "number", "minimum": -10, "maximum": 10},
+          "expected_return_annual": {"type": ["number", "null"], "minimum": -1, "maximum": 1},
+          "volatility_annual": {"type": ["number", "null"], "exclusiveMinimum": 0, "maximum": 5},
           "average_daily_volume_20d": {"type": ["number", "null"], "minimum": 0},
-          "spread_bps": {"type": ["number", "null"], "minimum": 0},
+          "spread_bps": {"type": ["number", "null"], "minimum": 0, "maximum": 1000},
           "share_increment": {"type": ["integer", "null"], "minimum": 1},
           "factor_exposures": {
             "type": "object",
@@ -46,13 +47,16 @@
         "tickers": {
           "type": "array",
           "minItems": 1,
+          "maxItems": 500,
           "uniqueItems": true,
-          "items": {"type": "string"}
+          "items": {"type": "string", "maxLength": 20}
         },
         "values": {
           "type": "array",
+          "maxItems": 500,
           "items": {
             "type": "array",
+            "maxItems": 500,
             "items": {"type": "number", "minimum": -1, "maximum": 1}
           }
         }
@@ -68,6 +72,7 @@
         "rows": {
           "type": "array",
           "minItems": 2,
+          "maxItems": 3000,
           "items": {
             "type": "object",
             "additionalProperties": false,
@@ -77,7 +82,8 @@
               "returns": {
                 "type": "object",
                 "minProperties": 1,
-                "additionalProperties": {"type": "number"}
+                "maxProperties": 500,
+                "additionalProperties": {"type": "number", "minimum": -1, "maximum": 1}
               }
             }
           }

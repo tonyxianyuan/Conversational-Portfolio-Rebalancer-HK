@@ -32,7 +32,8 @@ def test_golden_response_validates(filename: str) -> None:
 
 
 def test_ok_golden_shape() -> None:
-    response = json.loads((GOLDEN_DIR / "ok_valid_minimal.json").read_text(encoding="utf-8"))
+    path = GOLDEN_DIR / "ok_valid_minimal.json"
+    response = json.loads(path.read_text(encoding="utf-8"))
     assert response["status"] == "OK"
     assert response["proposed_trades"], "OK golden must propose at least one trade"
     assert response["constraint_relaxation_proposal"] is None
@@ -43,7 +44,8 @@ def test_ok_golden_shape() -> None:
 
 
 def test_infeasible_golden_shape() -> None:
-    response = json.loads((GOLDEN_DIR / "infeasible_constraints.json").read_text(encoding="utf-8"))
+    path = GOLDEN_DIR / "infeasible_constraints.json"
+    response = json.loads(path.read_text(encoding="utf-8"))
     assert response["status"] == "INFEASIBLE"
     assert response["proposed_trades"] == []
     proposal = response["constraint_relaxation_proposal"]

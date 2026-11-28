@@ -1,0 +1,7 @@
+{
+  "text": "Reduce risk.",
+  "objective_type": "MINIMIZE_VOLATILITY",
+  "structured_constraints": [
+    {"id": "C1", "type": "MAX_POSITION_WEIGHT", "target": "AAA", "value": 0.5, "unit": "DECIMAL", "hard": false, "source_text": "prefer no more than half in AAA"}
+  ]
+}

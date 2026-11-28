@@ -15,15 +15,15 @@
         "allow_stale_data": {"type": "boolean"}
       }
     },
-    "annualization_factor": {"type": "integer", "exclusiveMinimum": 0},
-    "risk_free_rate_annual": {"type": "number"},
-    "sortino_mar_annual": {"type": "number"},
+    "annualization_factor": {"type": "integer", "minimum": 1, "maximum": 366},
+    "risk_free_rate_annual": {"type": "number", "minimum": -1, "maximum": 1},
+    "sortino_mar_annual": {"type": "number", "minimum": -1, "maximum": 1},
     "rounding": {
       "type": "object",
       "additionalProperties": false,
       "required": ["default_share_increment", "money_decimals", "weight_decimals", "metric_decimals"],
       "properties": {
-        "default_share_increment": {"type": "integer", "minimum": 1},
+        "default_share_increment": {"type": "integer", "minimum": 1, "maximum": 1000000},
         "money_decimals": {"type": "integer", "minimum": 0, "maximum": 6},
         "weight_decimals": {"type": "integer", "minimum": 0, "maximum": 10},
         "metric_decimals": {"type": "integer", "minimum": 0, "maximum": 10}
@@ -34,9 +34,9 @@
       "additionalProperties": false,
       "required": ["weight_sum", "constraint", "matrix_psd"],
       "properties": {
-        "weight_sum": {"type": "number", "exclusiveMinimum": 0},
-        "constraint": {"type": "number", "exclusiveMinimum": 0},
-        "matrix_psd": {"type": "number", "exclusiveMinimum": 0}
+        "weight_sum": {"type": "number", "exclusiveMinimum": 0, "maximum": 0.1},
+        "constraint": {"type": "number", "exclusiveMinimum": 0, "maximum": 0.1},
+        "matrix_psd": {"type": "number", "exclusiveMinimum": 0, "maximum": 0.1}
       }
     },
     "optimization": {
@@ -45,7 +45,7 @@
       "required": ["solver"],
       "properties": {
         "solver": {"type": "string", "enum": ["CLARABEL", "SCS", "OSQP", "HIGHS", "SCIPY"]},
-        "max_iterations": {"type": ["integer", "null"], "exclusiveMinimum": 0}
+        "max_iterations": {"type": ["integer", "null"], "minimum": 1, "maximum": 1000000}
       }
     },
     "transaction_costs": {
@@ -54,7 +54,7 @@
       "required": ["fixed_usd_per_trade", "bps_per_trade"],
       "properties": {
         "fixed_usd_per_trade": {"type": "number", "minimum": 0},
-        "bps_per_trade": {"type": "number", "minimum": 0}
+        "bps_per_trade": {"type": "number", "minimum": 0, "maximum": 1000}
       }
     },
     "tax": {

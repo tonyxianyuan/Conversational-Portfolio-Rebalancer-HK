@@ -1,0 +1,6 @@
+{
+  "schema_version": "1.0.0",
+  "as_of": "2026-11-27T21:00:00Z",
+  "assets": [{"ticker": "AAA", "price_usd": 150.0, "beta": 12.5}],
+  "correlation_matrix_90d": {"tickers": ["AAA"], "values": [[1.0]]}
+}
