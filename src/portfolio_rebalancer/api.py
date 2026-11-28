@@ -57,7 +57,7 @@ _FIXED_FALLBACK_RESPONSE: dict[str, object] = {
     "constraint_relaxation_proposal": None,
     "errors": [
         {
-            "code": str(ErrorCode.CONTRACT_SCHEMA_ERROR),
+            "code": str(ErrorCode.OUTPUT_VALIDATION_FAILED),
             "message": "response validation failed and the fixed fallback was used",
             "field_path": None,
         }

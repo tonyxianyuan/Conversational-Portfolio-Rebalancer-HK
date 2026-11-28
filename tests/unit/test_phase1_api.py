@@ -222,7 +222,7 @@ def test_output_validation_failure_is_reported_instead_of_raised(
     response = json.loads(captured.out)
     _assert_valid_response(response)
     assert response["status"] == "OUTPUT_VALIDATION_FAILED"
-    assert response["errors"][0]["code"] == "CONTRACT_SCHEMA_ERROR"
+    assert response["errors"][0]["code"] == "OUTPUT_VALIDATION_FAILED"
     # The real contract violation is carried through, not a traceback.
     assert "required property" in response["errors"][0]["message"]
     assert exit_code == 0

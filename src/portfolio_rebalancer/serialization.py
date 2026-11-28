@@ -165,7 +165,7 @@ def build_output_validation_failure_response(
         warnings=[],
         errors=[
             Diagnostic(
-                code=ErrorCode.CONTRACT_SCHEMA_ERROR,
+                code=ErrorCode.OUTPUT_VALIDATION_FAILED,
                 message=f"assembled response violated the contract at: {details}",
                 field_path=None,
             )

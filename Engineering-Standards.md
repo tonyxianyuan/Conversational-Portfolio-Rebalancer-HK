@@ -120,7 +120,9 @@ Diagnostic `code` values are a closed set, defined by `portfolio_rebalancer.code
 | Document structure | `REQUIRED_FIELD_MISSING`, `UNEXPECTED_FIELD`, `INVALID_FIELD_TYPE`, `FIELD_VALUE_OUT_OF_RANGE`, `FIELD_SIZE_LIMIT_EXCEEDED`, `INVALID_FIELD_FORMAT`, `INVALID_FIELD_VALUE` |
 | Transport | `INVALID_JSON`, `INVALID_JSON_DOCUMENT`, `FILE_READ_ERROR`, `INPUT_TOO_LARGE` |
 | Boundary rules | `SOFT_CONSTRAINT_UNSUPPORTED`, `INVALID_CONSTRAINT_SHAPE`, `DUPLICATE_TICKER`, `UNKNOWN_TICKER` |
-| Contract and lifecycle | `CONTRACT_SCHEMA_ERROR`, `PHASE1_PLACEHOLDER` |
+| Contract and lifecycle | `CONTRACT_SCHEMA_ERROR`, `OUTPUT_VALIDATION_FAILED`, `PHASE1_PLACEHOLDER` |
+
+The two contract codes are not interchangeable. `OUTPUT_VALIDATION_FAILED` means an assembled response did not satisfy the published contract, which is a bug in our own code. `CONTRACT_SCHEMA_ERROR` means a schema file could not be read or compiled, which is a broken deployment rather than a broken calculation. Reporting one as the other sends the reader to the wrong layer.
 
 **Project-specific example:** Individually valid `MIN_POSITION_WEIGHT=0.20` and `MAX_POSITION_WEIGHT=0.10` constraints produce internal `CONSTRAINT_INFEASIBLE`, mapped to public `INFEASIBLE`, with a relaxation proposal before the solver is called.
 
