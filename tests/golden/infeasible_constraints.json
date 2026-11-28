@@ -1,0 +1,34 @@
+{
+  "status": "INFEASIBLE",
+  "data_timestamp": "2026-11-27T21:00:00Z",
+  "assumptions": [
+    "Both stated constraints are hard constraints taken verbatim from the request.",
+    "No trade was generated because generating trades is forbidden while a hard constraint cannot be satisfied."
+  ],
+  "warnings": [],
+  "proposed_trades": [],
+  "pre_post_metrics": null,
+  "sector_exposures_pre_post": null,
+  "factor_exposures": null,
+  "tax_impact_estimate": null,
+  "constraint_compliance_check": {
+    "all_satisfied": false,
+    "rechecked_after_rounding": false,
+    "checks": [
+      {"constraint_id": "C1", "description": "MIN_POSITION_WEIGHT AAA at least 20% of the portfolio.", "result": "UNKNOWN", "post_trade_value": null, "limit": 0.2, "buffer": null, "unit": "DECIMAL", "evidence": "Conflicts with C2; no post-trade portfolio exists to evaluate.", "rechecked_after_rounding": false},
+      {"constraint_id": "C2", "description": "MAX_POSITION_WEIGHT AAA at most 10% of the portfolio.", "result": "UNKNOWN", "post_trade_value": null, "limit": 0.1, "buffer": null, "unit": "DECIMAL", "evidence": "Conflicts with C1; no post-trade portfolio exists to evaluate.", "rechecked_after_rounding": false}
+    ]
+  },
+  "execution_notes": null,
+  "one_paragraph_rationale": "The request requires AAA to be at least 20% of the portfolio and at most 10% of the portfolio at the same time; both constraints are individually valid but mutually contradictory, so no rebalancing proposal can satisfy them and no trades are presented; the smallest supported relaxation is to raise the C2 maximum from 0.10 to 0.20, which requires your explicit approval before any new request is processed.",
+  "constraint_relaxation_proposal": {
+    "infeasible_constraint_ids": ["C1", "C2"],
+    "explanation": "C1 requires weight(AAA) >= 0.20 while C2 requires weight(AAA) <= 0.10; no portfolio can satisfy both bounds simultaneously.",
+    "relaxations": [
+      {"constraint_id": "C2", "original_limit": 0.1, "proposed_limit": 0.2, "unit": "DECIMAL", "rationale": "Raising the maximum position weight of AAA from 0.10 to 0.20 is the smallest single-constraint change that restores feasibility.", "expected_impact": "AAA may then occupy up to 20% of the portfolio, satisfying C1 exactly at its boundary."}
+    ],
+    "minimum_relaxation_basis": "Each candidate constraint was relaxed independently; raising C2 from 0.10 to 0.20 and lowering C1 from 0.20 to 0.10 are equivalent in normalized magnitude, and C2 ranks first by canonical constraint ID ordering; a combined relaxation is therefore not needed.",
+    "requires_user_approval": true
+  },
+  "errors": null
+}

@@ -1,0 +1,89 @@
+{
+  "status": "OK",
+  "data_timestamp": "2026-11-27T21:00:00Z",
+  "assumptions": [
+    "Transaction costs are taken from the supplied configuration: 1.00 USD fixed plus 2.0 bps per trade; no fee rate was invented.",
+    "Expected returns, volatilities, factor scores, and the daily return series are caller-supplied static values; no market data was fetched.",
+    "The tax estimate uses the supplied US-rule configuration and is not tax advice.",
+    "Synthetic fixture values are illustrative and hand-computed; they are not the output of the unimplemented Phase 4 metrics module."
+  ],
+  "warnings": [],
+  "proposed_trades": [
+    {
+      "ticker": "AAA",
+      "action": "SELL",
+      "share_count": 20,
+      "notional_usd": 3000.0,
+      "percent_of_portfolio_delta": -0.081081,
+      "rationale": "Selling 20 shares of AAA reduces the Technology overweight toward the benchmark while keeping the sector within its 45% limit after rounding."
+    },
+    {
+      "ticker": "BBB",
+      "action": "BUY",
+      "share_count": 15,
+      "notional_usd": 3000.0,
+      "percent_of_portfolio_delta": 0.081081,
+      "rationale": "Buying 15 shares of BBB redeploys the sale proceeds into Health Care, lowering portfolio volatility from 0.112000 to 0.104800."
+    }
+  ],
+  "pre_post_metrics": {
+    "expected_return": {"pre": 0.0554, "post": 0.053, "delta": -0.0024, "unit": "DECIMAL", "method": "Weighted supplied asset expected returns over invested holdings."},
+    "volatility": {"pre": 0.112, "post": 0.1048, "delta": -0.0072, "unit": "DECIMAL", "method": "sqrt(w' * covariance * w) with covariance derived from supplied volatilities and the 90-day correlation matrix."},
+    "sharpe_ratio": {"pre": 0.2268, "post": 0.2195, "delta": -0.0073, "unit": "RATIO", "method": "(expected_return - risk_free_rate_annual) / volatility with the configured 3% risk-free rate."},
+    "sortino_ratio": {"pre": 0.7013, "post": 0.7162, "delta": 0.0149, "unit": "RATIO", "method": "(expected_return - sortino_mar_annual) / annualized downside deviation from the supplied daily simple-return series."},
+    "max_drawdown_estimate": {"pre": 0.012, "post": 0.011, "delta": -0.001, "unit": "DECIMAL", "method": "Maximum peak-to-trough decline of the fixed-weight portfolio equity curve compounded from the supplied return series."},
+    "tracking_error_vs_benchmark": {"pre": 0.0394, "post": 0.0397, "delta": 0.0003, "unit": "DECIMAL", "method": "Annualized active-weight volatility versus the supplied benchmark weights."},
+    "beta": {"pre": 0.7163, "post": 0.6918, "delta": -0.0245, "unit": "RATIO", "method": "Weighted supplied asset beta over invested holdings."},
+    "concentration_risk": {"pre": 1.0, "post": 1.0, "delta": 0.0, "unit": "DECIMAL", "method": "Sum of the five largest holding weights; the portfolio holds three positions, so coverage is total."}
+  },
+  "sector_exposures_pre_post": [
+    {"sector": "Technology", "pre": 0.405405, "post": 0.324352, "benchmark": 0.4, "pre_delta_vs_benchmark": 0.005405, "post_delta_vs_benchmark": -0.075648, "delta": -0.081053},
+    {"sector": "Health Care", "pre": 0.27027, "post": 0.351355, "benchmark": 0.35, "pre_delta_vs_benchmark": -0.07973, "post_delta_vs_benchmark": 0.001355, "delta": 0.081085},
+    {"sector": "Financials", "pre": 0.054054, "post": 0.054061, "benchmark": 0.25, "pre_delta_vs_benchmark": -0.195946, "post_delta_vs_benchmark": -0.195939, "delta": 0.000007}
+  ],
+  "factor_exposures": {
+    "growth": {"pre": 0.34072, "post": 0.22981, "delta": -0.11089, "coverage_pre": 0.72973, "coverage_post": 0.729794, "method": "Weighted average of supplied asset factor scores over invested holdings; cash excluded."},
+    "value": {"pre": 0.1149, "post": 0.21461, "delta": 0.09971, "coverage_pre": 0.72973, "coverage_post": 0.729794, "method": "Weighted average of supplied asset factor scores over invested holdings; cash excluded."},
+    "momentum": {"pre": 0.30742, "post": 0.26295, "delta": -0.04447, "coverage_pre": 0.72973, "coverage_post": 0.729794, "method": "Weighted average of supplied asset factor scores over invested holdings; cash excluded."},
+    "quality": {"pre": 0.49636, "post": 0.52938, "delta": 0.03302, "coverage_pre": 0.72973, "coverage_post": 0.729794, "method": "Weighted average of supplied asset factor scores over invested holdings; cash excluded."},
+    "low_volatility": {"pre": 0.0482, "post": 0.13685, "delta": 0.08865, "coverage_pre": 0.72973, "coverage_post": 0.729794, "method": "Weighted average of supplied asset factor scores over invested holdings; cash excluded."},
+    "size": {"pre": 0.42964, "post": 0.39621, "delta": -0.03343, "coverage_pre": 0.72973, "coverage_post": 0.729794, "method": "Weighted average of supplied asset factor scores over invested holdings; cash excluded."}
+  },
+  "tax_impact_estimate": {
+    "status": "CALCULATED",
+    "lots": [
+      {"ticker": "AAA", "lot_id": "AAA-2025-001", "sale_shares": 20, "proceeds_usd": 3000.0, "cost_basis_usd": 2400.0, "realized_gain_loss_usd": 600.0, "holding_period": "LONG_TERM", "estimated_tax_usd": 90.0}
+    ],
+    "total_realized_gain_loss_usd": 600.0,
+    "total_estimated_tax_usd": 90.0,
+    "wash_sale_risks": [
+      {"ticker": "AAA", "lot_id": "AAA-2025-001", "wash_sale_risk": false, "evidence": "No replacement purchase of AAA within the configured 30-day window appears in the supplied data."}
+    ],
+    "assumptions": ["FIFO lot relief per the supplied configuration.", "Estimate uses the supplied US-rule configuration and is not tax advice."],
+    "warnings": []
+  },
+  "constraint_compliance_check": {
+    "all_satisfied": true,
+    "rechecked_after_rounding": true,
+    "checks": [
+      {"constraint_id": "C1", "description": "MAX_SECTOR_WEIGHT Technology at or below 45%.", "result": "PASS", "post_trade_value": 0.324352, "limit": 0.45, "buffer": 0.125648, "unit": "DECIMAL", "evidence": "Post-trade Technology weight recomputed from rounded shares: 12000.0 / 36996.8 = 0.324352.", "rechecked_after_rounding": true},
+      {"constraint_id": "C2", "description": "MAX_POSITION_WEIGHT AAA at or below 50%.", "result": "PASS", "post_trade_value": 0.324352, "limit": 0.5, "buffer": 0.175648, "unit": "DECIMAL", "evidence": "Post-trade AAA weight recomputed from rounded shares and final cash.", "rechecked_after_rounding": true}
+    ]
+  },
+  "execution_notes": {
+    "order_sequence": ["trade[0] SELL AAA executes before trade[1] BUY BBB because sale proceeds fund the purchase."],
+    "liquidity_flags": [
+      {"ticker": "AAA", "flag": "NORMAL", "average_daily_volume_20d": 2500000, "trade_to_adv_ratio": 0.000008, "reason": "20 shares against a 20-day average daily volume of 2,500,000 shares is immaterial."},
+      {"ticker": "BBB", "flag": "NORMAL", "average_daily_volume_20d": 1800000, "trade_to_adv_ratio": 0.000008, "reason": "15 shares against a 20-day average daily volume of 1,800,000 shares is immaterial."}
+    ],
+    "orders": [
+      {"ticker": "AAA", "recommended_order_type": "LIMIT", "limit_price_usd": null, "reason": "Input prices are static and no market-order policy was supplied; a limit price requires an authorized pricing rule."},
+      {"ticker": "BBB", "recommended_order_type": "LIMIT", "limit_price_usd": null, "reason": "Input prices are static and no market-order policy was supplied; a limit price requires an authorized pricing rule."}
+    ],
+    "human_review_required": true,
+    "execution_disclaimer": "These are recommendations only; no order has been sent, and execution requires human review."
+  },
+  "one_paragraph_rationale": "The proposal sells 20 shares of AAA and buys 15 shares of BBB, moving the portfolio toward the benchmark while keeping Technology at 32.44% against its 45% limit and AAA at 32.44% against its 50% limit; estimated annual volatility improves from 11.20% to 10.48%, a 20-share sale of AAA realizes an estimated 600.00 USD long-term gain (90.00 USD estimated tax under the supplied configuration, not tax advice), both hard constraints pass after whole-share rounding, and every order remains subject to human review before any execution.",
+  "constraint_relaxation_proposal": null,
+  "errors": null
+}
