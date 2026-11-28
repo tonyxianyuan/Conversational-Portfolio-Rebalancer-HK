@@ -28,7 +28,7 @@
               "target": {"type": "string", "maxLength": 100},
               "value": {"type": "number"},
               "unit": {"type": "string", "enum": ["DECIMAL", "USD", "RATIO", "COUNT"]},
-              "hard": {"type": "boolean"},
+              "hard": {"const": true},
               "source_text": {"type": "string", "maxLength": 2000}
             }
           },
@@ -40,7 +40,7 @@
               "id": {"type": "string", "minLength": 1, "maxLength": 100},
               "type": {"const": "EXCLUDE_TICKER"},
               "target": {"type": "string", "maxLength": 20},
-              "hard": {"type": "boolean"},
+              "hard": {"const": true},
               "source_text": {"type": "string", "maxLength": 2000}
             }
           }

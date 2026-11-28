@@ -15,11 +15,10 @@ SCHEMAS_DIR = ROOT / "schemas"
 INVALID_DIR = ROOT / "examples" / "invalid_input"
 
 # (input file, schema file) -> expected to be rejected by the schema
-# Note: user_objective_soft_constraint.json is covered in STEP 4, which adds
-# the hard=true-only constraint; it is intentionally absent here.
 REJECTED_CASES = {
     "portfolio_state_unknown_risk_metric.json": "portfolio_state.schema.json",
     "market_data_beta_out_of_range.json": "market_data.schema.json",
+    "user_objective_soft_constraint.json": "user_objective.schema.json",
     "calculation_config_annualization_out_of_range.json": (
         "calculation_config.schema.json"
     ),
