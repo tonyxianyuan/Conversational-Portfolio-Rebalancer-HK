@@ -16,6 +16,11 @@ from portfolio_rebalancer.serialization import (
 )
 from portfolio_rebalancer.validation import InputError, validate_inputs
 
+# Upload guard, not a data-quality rule: it bounds how much memory one request
+# can consume before any parsing happens. Per-document shape and value limits
+# live in the schemas.
+MAX_INPUT_BYTES = 8 * 1024 * 1024
+
 
 def _reject_non_finite_constant(value: str) -> float:
     raise ValueError(f"non-finite JSON number {value} is not allowed")
@@ -30,15 +35,44 @@ def _parse_finite_float(value: str) -> float:
 
 def _read_documents(
     paths: dict[str, Path],
+    max_input_bytes: int,
 ) -> tuple[dict[str, object], list[Diagnostic]]:
     documents: dict[str, object] = {}
     errors: list[Diagnostic] = []
 
     for document_name, path in paths.items():
         try:
+            # Read one byte past the cap so an oversized file is detectable
+            # without loading the whole thing.
+            with path.open("rb") as handle:
+                raw_bytes = handle.read(max_input_bytes + 1)
+        except OSError as error:
+            errors.append(
+                Diagnostic(
+                    code="FILE_READ_ERROR",
+                    message=f"{document_name}: unable to read {path.name}: {error}",
+                    field_path=None,
+                )
+            )
+            continue
+
+        if len(raw_bytes) > max_input_bytes:
+            errors.append(
+                Diagnostic(
+                    code="INPUT_TOO_LARGE",
+                    message=(
+                        f"{document_name}: {path.name} exceeds the "
+                        f"{max_input_bytes} byte input limit."
+                    ),
+                    field_path=None,
+                )
+            )
+            continue
+
+        try:
             # utf-8-sig tolerates a byte-order mark, which some editors emit.
-            text = path.read_text(encoding="utf-8-sig")
-        except (OSError, UnicodeError) as error:
+            text = raw_bytes.decode("utf-8-sig")
+        except UnicodeError as error:
             errors.append(
                 Diagnostic(
                     code="FILE_READ_ERROR",
@@ -82,6 +116,8 @@ def run_from_files(
     market_data_path: Path,
     user_objective_path: Path,
     calculation_config_path: Path,
+    *,
+    max_input_bytes: int = MAX_INPUT_BYTES,
 ) -> str:
     """Read four JSON files and return a schema-valid Phase 1 response."""
 
@@ -91,7 +127,7 @@ def run_from_files(
         "user_objective": user_objective_path,
         "calculation_config": calculation_config_path,
     }
-    documents, read_errors = _read_documents(paths)
+    documents, read_errors = _read_documents(paths, max_input_bytes)
     if read_errors:
         return serialize_response(build_input_error_response(read_errors))
 

@@ -184,3 +184,23 @@ def test_non_utc_offset_is_normalised_to_z(tmp_path: Path) -> None:
 
     _assert_valid_response(response)
     assert response["data_timestamp"] == "2026-11-27T21:00:00Z"
+
+
+def test_oversized_input_is_rejected_before_parsing(tmp_path: Path) -> None:
+    paths = list(_paths("valid_minimal"))
+    oversized = tmp_path / "portfolio_state.json"
+    # 3 KB of valid JSON, above the 2 KB cap used by this test.
+    oversized.write_text(
+        json.dumps({"padding": "x" * 3072})[:-1] + ',"padding2":"y"}\n',
+        encoding="utf-8",
+    )
+    paths[0] = oversized
+
+    response = json.loads(run_from_files(*paths, max_input_bytes=2048))
+
+    _assert_valid_response(response)
+    assert response["status"] == "INPUT_ERROR"
+    assert response["errors"][0]["code"] == "INPUT_TOO_LARGE"
+    assert response["errors"][0]["field_path"] is None
+    assert str(2048) in response["errors"][0]["message"]
+    assert "xxxx" not in response["errors"][0]["message"]
