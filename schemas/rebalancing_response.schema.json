@@ -124,7 +124,7 @@
         "pre": {"$ref": "#/$defs/nullableNumber"},
         "post": {"$ref": "#/$defs/nullableNumber"},
         "delta": {"$ref": "#/$defs/nullableNumber"},
-        "unit": {"type": "string", "minLength": 1},
+        "unit": {"type": "string", "enum": ["DECIMAL", "RATIO"]},
         "method": {"type": "string", "minLength": 1}
       }
     },
@@ -358,7 +358,13 @@
       "properties": {
         "order_sequence": {
           "type": "array",
-          "items": {"type": "string", "minLength": 1}
+          "maxItems": 500,
+          "uniqueItems": true,
+          "$comment": "Each entry is \"<ACTION> <TICKER>\", for example \"SELL AAA\".",
+          "items": {
+            "type": "string",
+            "pattern": "^(BUY|SELL) [A-Z0-9.-]{1,20}$"
+          }
         },
         "liquidity_flags": {
           "type": "array",
