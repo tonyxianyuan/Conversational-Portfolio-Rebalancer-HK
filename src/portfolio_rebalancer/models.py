@@ -85,6 +85,22 @@ class Diagnostic:
     field_path: str | None
 
 
+PipelineStatus = Literal["INPUT_ERROR", "DATA_INSUFFICIENT", "NUMERICAL_ERROR"]
+
+
+@dataclass(frozen=True)
+class PipelineFailure:
+    """A stage outcome that must become a non-OK response.
+
+    Every normalization and numerical stage returns either its value or this
+    type, so no layer invents a private failure shape and the API has a single
+    thing to translate into a response.
+    """
+
+    status: PipelineStatus
+    diagnostics: tuple[Diagnostic, ...]
+
+
 class BoundaryModel(BaseModel):
     """Strict JSON model configuration shared by all input documents."""
 
