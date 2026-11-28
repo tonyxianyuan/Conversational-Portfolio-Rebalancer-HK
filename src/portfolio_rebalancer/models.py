@@ -1,5 +1,6 @@
 """Typed boundary models for the four versioned input documents."""
 
+from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import date
 from enum import StrEnum
@@ -41,6 +42,37 @@ CorrelationRow = Annotated[
     list[Annotated[float, Field(ge=-1, le=1)]],
     Field(max_length=500),
 ]
+
+
+class TickerPolicyError(ValueError):
+    """A duplicate or unknown ticker, carrying its stable code and document path."""
+
+    def __init__(self, code: str, path: str, detail: str) -> None:
+        self.code = code
+        self.path = path
+        self.detail = detail
+        super().__init__(f"{path}: {detail}")
+
+
+def _duplicate_ticker_error(
+    tickers: Sequence[str],
+    prefix: str,
+) -> TickerPolicyError | None:
+    """Return the first repeated ticker as a path-precise policy error."""
+
+    first_seen: dict[str, int] = {}
+    for index, ticker in enumerate(tickers):
+        if ticker in first_seen:
+            return TickerPolicyError(
+                code="DUPLICATE_TICKER",
+                path=f"{prefix}[{index}].ticker",
+                detail=(
+                    f"{ticker} repeats {prefix}[{first_seen[ticker]}].ticker; "
+                    "each ticker may appear once"
+                ),
+            )
+        first_seen[ticker] = index
+    return None
 
 
 @dataclass(frozen=True)
@@ -131,6 +163,16 @@ class PortfolioState(BoundaryModel):
     benchmark: Benchmark | None = None
     reported_risk_metrics: ReportedRiskMetrics | None = None
 
+    @model_validator(mode="after")
+    def reject_duplicate_position_tickers(self) -> "PortfolioState":
+        error = _duplicate_ticker_error(
+            [position.ticker for position in self.positions],
+            "positions",
+        )
+        if error is not None:
+            raise error
+        return self
+
 
 class Asset(BoundaryModel):
     non_nullable_optional_fields = ("factor_exposures",)
@@ -183,6 +225,16 @@ class MarketData(BoundaryModel):
     assets: list[Asset] = Field(min_length=1, max_length=500)
     correlation_matrix_90d: CorrelationMatrix90d
     return_series: ReturnSeries | None = None
+
+    @model_validator(mode="after")
+    def reject_duplicate_asset_tickers(self) -> "MarketData":
+        error = _duplicate_ticker_error(
+            [asset.ticker for asset in self.assets],
+            "assets",
+        )
+        if error is not None:
+            raise error
+        return self
 
 
 class ObjectiveType(StrEnum):

@@ -20,6 +20,7 @@ from portfolio_rebalancer.models import (
     Diagnostic,
     MarketData,
     PortfolioState,
+    TickerPolicyError,
     UserObjective,
 )
 
@@ -196,6 +197,12 @@ def _pydantic_diagnostic(error: dict[str, object], document_name: str) -> Diagno
     # to keep the path precise to structured_constraints[i].<field>.
     context = error.get("ctx")
     cause = context.get("error") if isinstance(context, dict) else None
+    if isinstance(cause, TickerPolicyError):
+        return Diagnostic(
+            code=cause.code,
+            message=f"{document_name}: {cause.detail}",
+            field_path=cause.path,
+        )
     if isinstance(cause, ConstraintShapeError):
         # A discriminated union appends the tag to the location; drop it so the
         # path matches the document rather than the union machinery.
@@ -287,6 +294,31 @@ def _validate_document[ModelT: BoundaryModel](
         ]
 
 
+def _unknown_ticker_errors(
+    portfolio: PortfolioState,
+    market: MarketData,
+) -> list[Diagnostic]:
+    """Report positions that market data does not price.
+
+    Correlation coverage is a separate concern: a matrix may legitimately cover
+    the held universe only, and its shape is validated in P1.3a.
+    """
+
+    priced = {asset.ticker for asset in market.assets}
+    return [
+        Diagnostic(
+            code="UNKNOWN_TICKER",
+            message=(
+                f"portfolio_state: {position.ticker} is held at "
+                f"positions[{index}].ticker but absent from market_data.assets"
+            ),
+            field_path=f"positions[{index}].ticker",
+        )
+        for index, position in enumerate(portfolio.positions)
+        if position.ticker not in priced
+    ]
+
+
 def validate_inputs(
     portfolio_state: object,
     market_data: object,
@@ -330,9 +362,16 @@ def validate_inputs(
     if errors:
         return InputError(errors=tuple(errors))
 
+    portfolio = cast("PortfolioState", portfolio_result)
+    market = cast("MarketData", market_result)
+
+    unknown_ticker_errors = _unknown_ticker_errors(portfolio, market)
+    if unknown_ticker_errors:
+        return InputError(errors=tuple(unknown_ticker_errors))
+
     return ValidatedInputs(
-        portfolio_state=cast("PortfolioState", portfolio_result),
-        market_data=cast("MarketData", market_result),
+        portfolio_state=portfolio,
+        market_data=market,
         user_objective=cast("UserObjective", objective_result),
         calculation_config=cast("CalculationConfig", config_result),
     )
