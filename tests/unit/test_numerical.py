@@ -16,7 +16,12 @@ from portfolio_rebalancer.models import (
     NumericalTolerances,
     PipelineFailure,
 )
-from portfolio_rebalancer.numerical import CorrelationArray, validate_correlation
+from portfolio_rebalancer.numerical import (
+    CorrelationArray,
+    PSDReport,
+    check_psd,
+    validate_correlation,
+)
 
 ROOT = Path(__file__).resolve().parents[2]
 VALID_DIR = ROOT / "examples" / "valid_minimal"
@@ -122,3 +127,54 @@ def test_a_diagonal_within_tolerance_is_accepted() -> None:
     )
 
     assert array.values.shape == (3, 3)
+
+
+def correlation_array(values: list[list[float]]) -> CorrelationArray:
+    size = len(values)
+    return CorrelationArray(
+        tickers=tuple(f"T{index}" for index in range(size)),
+        values=np.asarray(values, dtype=np.float64),
+    )
+
+
+def as_report(outcome: object) -> PSDReport:
+    assert isinstance(outcome, PSDReport), outcome
+    return outcome
+
+
+def test_indefinite_matrix_is_rejected_with_its_smallest_eigenvalue() -> None:
+    # det = 1 - 3(0.81) + 2(0.9 * 0.9 * -0.9) < 0, so one eigenvalue is clearly
+    # negative.
+    matrix = correlation_array(
+        [
+            [1.0, 0.9, 0.9],
+            [0.9, 1.0, -0.9],
+            [0.9, -0.9, 1.0],
+        ]
+    )
+
+    failure = as_failure(check_psd(matrix, 1e-10))
+
+    assert failure.status == "NUMERICAL_ERROR"
+    assert [error.code for error in failure.diagnostics] == ["MATRIX_NOT_PSD"]
+    assert "eigenvalue" in failure.diagnostics[0].message
+
+
+def test_a_negative_eigenvalue_inside_the_tolerance_is_accepted() -> None:
+    # det = -2e-12 around a trace of 2, so the smallest eigenvalue is about
+    # -1e-12: negative, but well inside the 1e-10 tolerance.
+    matrix = correlation_array([[1.0, 1.0], [1.0, 1.0 - 2e-12]])
+
+    report = as_report(check_psd(matrix, 1e-10))
+
+    assert report.min_eigenvalue < 0
+    assert report.min_eigenvalue > -1e-10
+    assert report.min_eigenvalue == pytest.approx(-1e-12, rel=0.2)
+
+
+def test_the_fixture_matrix_passes_the_psd_gate() -> None:
+    array = as_array(validate_correlation(matrix_with(), TOLERANCES))
+
+    report = as_report(check_psd(array, 1e-10))
+
+    assert report.min_eigenvalue > 0

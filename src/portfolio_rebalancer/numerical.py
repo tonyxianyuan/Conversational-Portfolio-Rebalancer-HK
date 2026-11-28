@@ -88,3 +88,41 @@ def validate_correlation(
                 )
 
     return CorrelationArray(tickers=tickers, values=values)
+
+
+@dataclass(frozen=True)
+class PSDReport:
+    """Evidence that a matrix passed the semi-definiteness gate."""
+
+    min_eigenvalue: float
+
+
+def check_psd(
+    matrix: CorrelationArray,
+    tolerance: float,
+) -> PSDReport | PipelineFailure:
+    """Reject a matrix with an eigenvalue below ``-tolerance``.
+
+    The matrix is already symmetric, so ``eigvalsh`` is both faster and better
+    conditioned than a general solver. A rejected matrix is never repaired: the
+    smallest eigenvalue is reported so the caller can see how far off it is.
+    """
+
+    min_eigenvalue = float(np.linalg.eigvalsh(matrix.values).min())
+    if min_eigenvalue < -tolerance:
+        return PipelineFailure(
+            status="NUMERICAL_ERROR",
+            diagnostics=(
+                Diagnostic(
+                    code=ErrorCode.MATRIX_NOT_PSD,
+                    message=(
+                        "market_data: correlation matrix is not positive "
+                        f"semi-definite; smallest eigenvalue {min_eigenvalue} "
+                        f"is below {-tolerance}"
+                    ),
+                    field_path="correlation_matrix_90d.values",
+                ),
+            ),
+        )
+
+    return PSDReport(min_eigenvalue=min_eigenvalue)

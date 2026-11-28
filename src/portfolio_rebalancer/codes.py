@@ -48,6 +48,7 @@ class ErrorCode(StrEnum):
 
     # Numerical invariants (numerical stage).
     INVALID_CORRELATION_MATRIX = "INVALID_CORRELATION_MATRIX"
+    MATRIX_NOT_PSD = "MATRIX_NOT_PSD"
 
     # Contract and lifecycle conditions.
     CONTRACT_SCHEMA_ERROR = "CONTRACT_SCHEMA_ERROR"
