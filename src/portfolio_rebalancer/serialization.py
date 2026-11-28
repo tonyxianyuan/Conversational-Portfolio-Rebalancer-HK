@@ -3,7 +3,7 @@
 import json
 from collections.abc import Mapping, Sequence
 from dataclasses import asdict
-from datetime import datetime
+from datetime import UTC, datetime
 from functools import lru_cache
 from importlib.resources import files
 
@@ -29,10 +29,29 @@ def _response_validator() -> Draft202012Validator:
 
 
 def _timestamp(data_timestamp: datetime | None) -> str | None:
+    """Serialise an aware timestamp as a UTC ``Z`` value.
+
+    Input offsets are normalised rather than echoed: ``+08:00`` becomes the
+    equivalent ``Z`` instant, and microseconds are kept when present. The
+    boundary models guarantee awareness, so no local-time fallback exists.
+    """
+
     if data_timestamp is None:
         return None
-    value = data_timestamp.isoformat()
-    return value.removesuffix("+00:00") + "Z" if value.endswith("+00:00") else value
+    utc_value = data_timestamp.astimezone(UTC)
+    iso_value = utc_value.isoformat()
+    return iso_value.removesuffix("+00:00") + "Z"
+
+
+def earliest_timestamp(*candidates: datetime | None) -> datetime | None:
+    """Return the earliest non-null input timestamp, or ``None`` if all are null.
+
+    ``data_timestamp`` identifies the oldest data a proposal relies on, so it
+    is the minimum across the input documents rather than one document's time.
+    """
+
+    known = [candidate for candidate in candidates if candidate is not None]
+    return min(known) if known else None
 
 
 def _minimal_response(
@@ -104,8 +123,11 @@ def build_placeholder_response(
             "Only boundary validation ran; no normalization or rebalancing "
             "calculation was performed."
         ],
-        warnings=[placeholder],
-        errors=None,
+        # Every non-OK status except INFEASIBLE must carry errors, so the
+        # placeholder diagnostic lives in `errors`; `warnings` stays empty for
+        # a non-OK response.
+        warnings=[],
+        errors=[placeholder],
         rationale=(
             "The four inputs passed boundary validation, but this Phase 1 "
             "vertical slice intentionally stops before normalization and all "

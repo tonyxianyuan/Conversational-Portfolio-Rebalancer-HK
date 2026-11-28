@@ -47,8 +47,8 @@ def test_valid_files_return_explicit_phase1_placeholder() -> None:
     _assert_valid_response(response)
     assert response["status"] == "DATA_INSUFFICIENT"
     assert response["proposed_trades"] == []
-    assert response["errors"] is None
-    assert response["warnings"][0]["code"] == "PHASE1_PLACEHOLDER"
+    assert response["warnings"] == []
+    assert response["errors"][0]["code"] == "PHASE1_PLACEHOLDER"
     assert "placeholder" in response["one_paragraph_rationale"].lower()
     assert response["data_timestamp"] == "2026-11-27T21:00:00Z"
 
@@ -143,4 +143,44 @@ def test_main_emits_schema_valid_placeholder(
     assert exit_code == 0
     _assert_valid_response(response)
     assert response["status"] == "DATA_INSUFFICIENT"
-    assert response["warnings"][0]["code"] == "PHASE1_PLACEHOLDER"
+    assert response["errors"][0]["code"] == "PHASE1_PLACEHOLDER"
+
+
+def test_data_timestamp_takes_the_earlier_input(tmp_path: Path) -> None:
+    paths = list(_paths("valid_minimal"))
+    market = (EXAMPLES_DIR / "valid_minimal" / "market_data.json").read_text(
+        encoding="utf-8"
+    )
+    paths[1] = tmp_path / "market_data.json"
+    paths[1].write_text(
+        market.replace(
+            '"as_of": "2026-11-27T21:00:00Z"',
+            '"as_of": "2026-11-27T20:00:00Z"',
+        ),
+        encoding="utf-8",
+    )
+
+    response = json.loads(run_from_files(*paths))
+
+    _assert_valid_response(response)
+    assert response["data_timestamp"] == "2026-11-27T20:00:00Z"
+
+
+def test_non_utc_offset_is_normalised_to_z(tmp_path: Path) -> None:
+    paths = list(_paths("valid_minimal"))
+    portfolio = (EXAMPLES_DIR / "valid_minimal" / "portfolio_state.json").read_text(
+        encoding="utf-8"
+    )
+    paths[0] = tmp_path / "portfolio_state.json"
+    paths[0].write_text(
+        portfolio.replace(
+            '"as_of": "2026-11-27T21:00:00Z"',
+            '"as_of": "2026-11-28T05:00:00+08:00"',
+        ),
+        encoding="utf-8",
+    )
+
+    response = json.loads(run_from_files(*paths))
+
+    _assert_valid_response(response)
+    assert response["data_timestamp"] == "2026-11-27T21:00:00Z"

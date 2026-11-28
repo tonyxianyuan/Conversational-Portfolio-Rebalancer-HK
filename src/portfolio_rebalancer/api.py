@@ -11,6 +11,7 @@ from portfolio_rebalancer.models import Diagnostic
 from portfolio_rebalancer.serialization import (
     build_input_error_response,
     build_placeholder_response,
+    earliest_timestamp,
     serialize_response,
 )
 from portfolio_rebalancer.validation import InputError, validate_inputs
@@ -103,7 +104,12 @@ def run_from_files(
     if isinstance(result, InputError):
         return serialize_response(build_input_error_response(result.errors))
 
-    response = build_placeholder_response(result.portfolio_state.as_of)
+    response = build_placeholder_response(
+        earliest_timestamp(
+            result.portfolio_state.as_of,
+            result.market_data.as_of,
+        )
+    )
     return serialize_response(response)
 
 
