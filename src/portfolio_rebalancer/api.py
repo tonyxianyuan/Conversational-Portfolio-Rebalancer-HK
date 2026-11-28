@@ -9,7 +9,9 @@ from pathlib import Path
 
 from portfolio_rebalancer.models import Diagnostic
 from portfolio_rebalancer.serialization import (
+    ResponseValidationError,
     build_input_error_response,
+    build_output_validation_failure_response,
     build_placeholder_response,
     earliest_timestamp,
     serialize_response,
@@ -20,6 +22,38 @@ from portfolio_rebalancer.validation import InputError, validate_inputs
 # can consume before any parsing happens. Per-document shape and value limits
 # live in the schemas.
 MAX_INPUT_BYTES = 8 * 1024 * 1024
+
+# Last-resort document used when even the OUTPUT_VALIDATION_FAILED response is
+# rejected. It must stay schema-valid on its own, so it carries every required
+# key and no derived values.
+_FIXED_FALLBACK_RESPONSE: dict[str, object] = {
+    "status": "OUTPUT_VALIDATION_FAILED",
+    "data_timestamp": None,
+    "assumptions": [],
+    "warnings": [],
+    "proposed_trades": [],
+    "pre_post_metrics": None,
+    "sector_exposures_pre_post": None,
+    "factor_exposures": None,
+    "realized_gain_loss_summary": None,
+    "constraint_compliance_check": None,
+    "execution_notes": None,
+    "one_paragraph_rationale": (
+        "The response could not be validated against the published contract and "
+        "no usable result was produced; no trades are proposed."
+    ),
+    "constraint_relaxation_proposal": None,
+    "errors": [
+        {
+            "code": "CONTRACT_SCHEMA_ERROR",
+            "message": "response validation failed and the fixed fallback was used",
+            "field_path": None,
+        }
+    ],
+}
+_FIXED_FALLBACK_JSON = (
+    json.dumps(_FIXED_FALLBACK_RESPONSE, indent=2, ensure_ascii=False) + "\n"
+)
 
 
 def _reject_non_finite_constant(value: str) -> float:
@@ -163,16 +197,45 @@ def _argument_parser() -> argparse.ArgumentParser:
     return parser
 
 
+def _fallback_output(error: ResponseValidationError) -> tuple[str, int]:
+    """Return JSON plus an exit code for a response that failed its contract.
+
+    The first attempt keeps the real contract paths. If that minimal response is
+    itself rejected, a hard-coded document is written so stdout still carries
+    schema-valid JSON, and the exit code marks the degraded path.
+    """
+
+    try:
+        return (
+            serialize_response(
+                build_output_validation_failure_response(error.failures)
+            ),
+            0,
+        )
+    except ResponseValidationError:
+        return _FIXED_FALLBACK_JSON, 2
+
+
 def main(argv: Sequence[str] | None = None) -> int:
-    """Run the local CLI; a produced decision response exits successfully."""
+    """Run the local CLI and always write JSON to stdout.
+
+    Exit codes: ``0`` when a contract-valid response was written (whatever its
+    status), ``2`` when even the failure response was rejected and the fixed
+    document had to be used.
+    """
 
     args = _argument_parser().parse_args(argv)
-    output = run_from_files(
-        args.portfolio_state,
-        args.market_data,
-        args.user_objective,
-        args.calculation_config,
-    )
+    try:
+        output = run_from_files(
+            args.portfolio_state,
+            args.market_data,
+            args.user_objective,
+            args.calculation_config,
+        )
+    except ResponseValidationError as error:
+        output, exit_code = _fallback_output(error)
+        sys.stdout.write(output)
+        return exit_code
     sys.stdout.write(output)
     return 0
 

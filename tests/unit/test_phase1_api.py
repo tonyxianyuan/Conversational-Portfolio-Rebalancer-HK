@@ -6,6 +6,7 @@ from pathlib import Path
 import pytest
 from jsonschema import Draft202012Validator, FormatChecker
 
+from portfolio_rebalancer import api
 from portfolio_rebalancer.api import main, run_from_files
 from portfolio_rebalancer.serialization import (
     ResponseValidationError,
@@ -204,3 +205,25 @@ def test_oversized_input_is_rejected_before_parsing(tmp_path: Path) -> None:
     assert response["errors"][0]["field_path"] is None
     assert str(2048) in response["errors"][0]["message"]
     assert "xxxx" not in response["errors"][0]["message"]
+
+
+def test_output_validation_failure_is_reported_instead_of_raised(
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    def broken_response(_: object) -> dict[str, object]:
+        return {"status": "OK"}
+
+    monkeypatch.setattr(api, "build_placeholder_response", broken_response)
+
+    exit_code = api.main([str(path) for path in _paths("valid_minimal")])
+    captured = capsys.readouterr()
+
+    response = json.loads(captured.out)
+    _assert_valid_response(response)
+    assert response["status"] == "OUTPUT_VALIDATION_FAILED"
+    assert response["errors"][0]["code"] == "CONTRACT_SCHEMA_ERROR"
+    # The real contract violation is carried through, not a traceback.
+    assert "required property" in response["errors"][0]["message"]
+    assert exit_code == 0
+    assert "Traceback" not in captured.err

@@ -16,7 +16,16 @@ RESPONSE_SCHEMA_NAME = "rebalancing_response.schema.json"
 
 
 class ResponseValidationError(ValueError):
-    """Raised when an internally assembled response violates its contract."""
+    """Raised when an internally assembled response violates its contract.
+
+    ``failures`` holds one ``"<path>: <message>"`` string per schema violation
+    so the caller can report where the assembly went wrong instead of printing
+    a traceback.
+    """
+
+    def __init__(self, failures: Sequence[str]) -> None:
+        self.failures = tuple(failures)
+        super().__init__("; ".join(self.failures))
 
 
 @lru_cache(maxsize=1)
@@ -137,14 +146,47 @@ def build_placeholder_response(
     )
 
 
+def build_output_validation_failure_response(
+    failures: Sequence[str],
+) -> dict[str, object]:
+    """Build the minimal response used when an assembled response is invalid.
+
+    The failure paths are copied into ``errors`` so a reviewer can see which
+    part of the contract the assembly broke; nothing from the rejected response
+    body is echoed.
+    """
+
+    details = "; ".join(failures) if failures else "unspecified contract violation"
+    return _minimal_response(
+        status="OUTPUT_VALIDATION_FAILED",
+        data_timestamp=None,
+        assumptions=[],
+        warnings=[],
+        errors=[
+            Diagnostic(
+                code="CONTRACT_SCHEMA_ERROR",
+                message=f"assembled response violated the contract at: {details}",
+                field_path=None,
+            )
+        ],
+        rationale=(
+            "The internally assembled response did not satisfy the published "
+            "contract, so it was replaced by this minimal failure response. No "
+            "rebalancing result is available and no trades are proposed."
+        ),
+    )
+
+
 def serialize_response(response: Mapping[str, object]) -> str:
     """Validate a response against the public schema and serialize it as JSON."""
 
     validation_errors = list(_response_validator().iter_errors(response))
     if validation_errors:
-        details = "; ".join(
-            f"{list(error.absolute_path)}: {error.message}"
-            for error in validation_errors
+        raise ResponseValidationError(
+            [
+                f"{'/'.join(str(part) for part in error.absolute_path) or '$'}: "
+                f"{error.message}"
+                for error in validation_errors
+            ]
         )
-        raise ResponseValidationError(details)
     return json.dumps(response, indent=2, ensure_ascii=False, allow_nan=False) + "\n"
