@@ -29,6 +29,7 @@ mapping belongs to the response contract, not to normalization.
 
 from collections.abc import Mapping
 from dataclasses import dataclass, field
+from datetime import datetime
 from decimal import Decimal
 
 from portfolio_rebalancer.codes import ErrorCode
@@ -314,3 +315,104 @@ def build_portfolio(
         positions=positions,
         universe=universe,
     )
+
+
+def check_freshness(
+    validated: ValidatedInputs,
+    now: datetime,
+) -> tuple[Diagnostic, ...] | PipelineFailure:
+    """Check timestamp skew and data age against the configured policy.
+
+    ``now`` is injected rather than read here: a stage that calls the clock is
+    untestable and would make the freshness decision depend on when the process
+    happened to run.
+    """
+
+    policy = validated.calculation_config.data_policy
+    portfolio_as_of = validated.portfolio_state.as_of
+    market_as_of = validated.market_data.as_of
+
+    skew_seconds = abs((portfolio_as_of - market_as_of).total_seconds())
+    if skew_seconds > policy.max_input_timestamp_skew_seconds:
+        return PipelineFailure(
+            status="INPUT_ERROR",
+            diagnostics=(
+                Diagnostic(
+                    code=ErrorCode.TIMESTAMP_SKEW,
+                    message=(
+                        "portfolio_state.as_of and market_data.as_of differ by "
+                        f"{skew_seconds:.0f}s, above the configured "
+                        f"{policy.max_input_timestamp_skew_seconds}s limit; the "
+                        "inputs describe different market states"
+                    ),
+                    field_path=None,
+                ),
+            ),
+        )
+
+    max_age_seconds = policy.max_data_age_seconds
+    if max_age_seconds is None:
+        return ()
+
+    stale = [
+        document
+        for document, as_of in (
+            ("portfolio_state", portfolio_as_of),
+            ("market_data", market_as_of),
+        )
+        if (now - as_of).total_seconds() > max_age_seconds
+    ]
+    if not stale:
+        return ()
+
+    # A warning must not reproduce an input value, so the message names the
+    # fields that went stale rather than their timestamps.
+    diagnostic = Diagnostic(
+        code=ErrorCode.STALE_DATA,
+        message=(
+            "configured maximum data age exceeded; stale fields: "
+            + ", ".join(f"{document}.as_of" for document in stale)
+        ),
+        field_path=None,
+    )
+    if policy.allow_stale_data:
+        return (diagnostic,)
+    return PipelineFailure(status="DATA_INSUFFICIENT", diagnostics=(diagnostic,))
+
+
+def reconcile_reported_weights(
+    portfolio: NormalizedPortfolio,
+    validated: ValidatedInputs,
+) -> tuple[Diagnostic, ...]:
+    """Warn where a supplied ``reported_weight`` disagrees with the recomputed one.
+
+    The recomputed weight is authoritative, so a mismatch is reported and the
+    pipeline continues; a supplied weight is a cross-check, not an input to the
+    arithmetic.
+    """
+
+    tolerance = to_decimal(
+        validated.calculation_config.numerical_tolerances.constraint
+    )
+    weight_by_ticker = {
+        position.ticker: position.weight for position in portfolio.positions
+    }
+
+    mismatches: list[Diagnostic] = []
+    for index, position in enumerate(validated.portfolio_state.positions):
+        reported = position.reported_weight
+        if reported is None:
+            continue
+        if abs(weight_by_ticker[position.ticker] - to_decimal(reported)) > tolerance:
+            mismatches.append(
+                Diagnostic(
+                    code=ErrorCode.REPORTED_WEIGHT_MISMATCH,
+                    message=(
+                        "reported_weight differs from the recomputed weight by "
+                        "more than the constraint tolerance; the recomputed "
+                        "value is used"
+                    ),
+                    field_path=f"positions[{index}].reported_weight",
+                )
+            )
+    return tuple(mismatches)

@@ -6,6 +6,7 @@ Each case mutates one document and states the outcome the decision table in
 
 import copy
 import json
+from datetime import UTC, datetime
 from decimal import Decimal
 from pathlib import Path
 from typing import Any
@@ -18,6 +19,8 @@ from portfolio_rebalancer.normalization import (
     Universe,
     build_portfolio,
     build_universe,
+    check_freshness,
+    reconcile_reported_weights,
 )
 from portfolio_rebalancer.validation import ValidatedInputs, validate_inputs
 
@@ -191,3 +194,99 @@ def test_zero_nav_is_data_insufficient_not_input_error() -> None:
 
     assert failure.status == "DATA_INSUFFICIENT"
     assert [error.code for error in failure.diagnostics] == ["ZERO_NAV"]
+
+
+NOW = datetime(2026, 11, 27, 21, 0, tzinfo=UTC)
+
+
+def fresh(portfolio_state: dict[str, Any] | None = None) -> ValidatedInputs:
+    return validated(portfolio_state)
+
+
+def test_skew_above_the_limit_is_rejected() -> None:
+    portfolio_state = document("portfolio_state.json")
+    portfolio_state["as_of"] = "2026-11-27T23:00:00Z"
+
+    failure = as_failure(check_freshness(fresh(portfolio_state), NOW))
+
+    assert failure.status == "INPUT_ERROR"
+    assert [error.code for error in failure.diagnostics] == ["TIMESTAMP_SKEW"]
+
+
+def with_age_policy(max_age_seconds: int, allow_stale: bool) -> ValidatedInputs:
+    config = document("calculation_config.json")
+    config["data_policy"]["max_data_age_seconds"] = max_age_seconds
+    config["data_policy"]["allow_stale_data"] = allow_stale
+    result = validate_inputs(
+        document("portfolio_state.json"),
+        document("market_data.json"),
+        document("user_objective.json"),
+        config,
+    )
+    assert isinstance(result, ValidatedInputs), result
+    return result
+
+
+def test_stale_data_is_refused_when_the_policy_forbids_it() -> None:
+    later = datetime(2026, 12, 5, 21, 0, tzinfo=UTC)
+
+    failure = as_failure(
+        check_freshness(with_age_policy(86400, allow_stale=False), later)
+    )
+
+    assert failure.status == "DATA_INSUFFICIENT"
+    assert [error.code for error in failure.diagnostics] == ["STALE_DATA"]
+
+
+def test_stale_data_only_warns_when_the_policy_allows_it() -> None:
+    portfolio_state = document("portfolio_state.json")
+    config = document("calculation_config.json")
+    config["data_policy"]["max_data_age_seconds"] = 86400
+    config["data_policy"]["allow_stale_data"] = True
+    validated_inputs = validate_inputs(
+        portfolio_state,
+        document("market_data.json"),
+        document("user_objective.json"),
+        config,
+    )
+    assert isinstance(validated_inputs, ValidatedInputs), validated_inputs
+
+    warnings = check_freshness(
+        validated_inputs,
+        datetime(2026, 12, 5, 21, 0, tzinfo=UTC),
+    )
+
+    assert isinstance(warnings, tuple)
+    assert [warning.code for warning in warnings] == ["STALE_DATA"]
+    message = warnings[0].message
+    assert "portfolio_state.as_of" in message
+    assert "market_data.as_of" in message
+    # A warning never reproduces an input value.
+    assert "2026" not in message
+
+
+def test_fresh_inputs_produce_no_diagnostics() -> None:
+    assert check_freshness(fresh(), NOW) == ()
+
+
+def test_reported_weight_mismatch_warns_without_changing_weights() -> None:
+    portfolio_state = document("portfolio_state.json")
+    portfolio_state["positions"][0]["reported_weight"] = 0.9
+    validated_inputs = validated(portfolio_state)
+
+    portfolio = portfolio_for(portfolio_state)
+    warnings = reconcile_reported_weights(portfolio, validated_inputs)
+
+    assert [warning.code for warning in warnings] == ["REPORTED_WEIGHT_MISMATCH"]
+    assert warnings[0].field_path == "positions[0].reported_weight"
+    assert portfolio.positions[0].weight == Decimal("15000") / Decimal("205000")
+
+
+def test_matching_reported_weights_are_silent() -> None:
+    portfolio_state = document("portfolio_state.json")
+    portfolio_state["positions"][0]["reported_weight"] = 0.07317073170731707
+    validated_inputs = validated(portfolio_state)
+
+    portfolio = portfolio_for(portfolio_state)
+
+    assert reconcile_reported_weights(portfolio, validated_inputs) == ()

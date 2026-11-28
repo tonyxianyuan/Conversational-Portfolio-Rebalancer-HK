@@ -42,6 +42,11 @@ class ErrorCode(StrEnum):
     DUPLICATE_TICKER = "DUPLICATE_TICKER"
     UNKNOWN_TICKER = "UNKNOWN_TICKER"
 
+    # Freshness and reconciliation (normalization stage).
+    TIMESTAMP_SKEW = "TIMESTAMP_SKEW"
+    STALE_DATA = "STALE_DATA"
+    REPORTED_WEIGHT_MISMATCH = "REPORTED_WEIGHT_MISMATCH"
+
     # Portfolio arithmetic (normalization stage).
     ZERO_NAV = "ZERO_NAV"
     BUDGET_IDENTITY_VIOLATED = "BUDGET_IDENTITY_VIOLATED"
