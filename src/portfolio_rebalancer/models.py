@@ -17,6 +17,7 @@ from pydantic import (
     model_validator,
 )
 
+from portfolio_rebalancer.codes import ErrorCode
 from portfolio_rebalancer.constraint_rules import check_constraint_shape
 
 
@@ -47,7 +48,7 @@ CorrelationRow = Annotated[
 class TickerPolicyError(ValueError):
     """A duplicate or unknown ticker, carrying its stable code and document path."""
 
-    def __init__(self, code: str, path: str, detail: str) -> None:
+    def __init__(self, code: ErrorCode, path: str, detail: str) -> None:
         self.code = code
         self.path = path
         self.detail = detail
@@ -64,7 +65,7 @@ def _duplicate_ticker_error(
     for index, ticker in enumerate(tickers):
         if ticker in first_seen:
             return TickerPolicyError(
-                code="DUPLICATE_TICKER",
+                code=ErrorCode.DUPLICATE_TICKER,
                 path=f"{prefix}[{index}].ticker",
                 detail=(
                     f"{ticker} repeats {prefix}[{first_seen[ticker]}].ticker; "
@@ -79,7 +80,7 @@ def _duplicate_ticker_error(
 class Diagnostic:
     """A stable, serializable validation diagnostic."""
 
-    code: str
+    code: ErrorCode
     message: str
     field_path: str | None
 

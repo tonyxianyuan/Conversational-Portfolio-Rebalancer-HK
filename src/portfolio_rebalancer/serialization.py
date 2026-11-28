@@ -9,6 +9,7 @@ from importlib.resources import files
 
 from jsonschema import Draft202012Validator, FormatChecker
 
+from portfolio_rebalancer.codes import ErrorCode
 from portfolio_rebalancer.models import Diagnostic
 
 _SCHEMA_BUNDLE = files("portfolio_rebalancer.schemas")
@@ -118,7 +119,7 @@ def build_placeholder_response(
     """Build the explicit Phase 1 placeholder for successfully validated input."""
 
     placeholder = Diagnostic(
-        code="PHASE1_PLACEHOLDER",
+        code=ErrorCode.PHASE1_PLACEHOLDER,
         message=(
             "DATA_INSUFFICIENT is a Phase 1 placeholder because downstream "
             "processing is not implemented; it is not a market-data finding."
@@ -164,7 +165,7 @@ def build_output_validation_failure_response(
         warnings=[],
         errors=[
             Diagnostic(
-                code="CONTRACT_SCHEMA_ERROR",
+                code=ErrorCode.CONTRACT_SCHEMA_ERROR,
                 message=f"assembled response violated the contract at: {details}",
                 field_path=None,
             )

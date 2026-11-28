@@ -13,6 +13,7 @@ from jsonschema.exceptions import SchemaError, best_match
 from jsonschema.exceptions import ValidationError as SchemaValidationError
 from pydantic import ValidationError
 
+from portfolio_rebalancer.codes import ErrorCode
 from portfolio_rebalancer.constraint_rules import CONSTRAINT_RULES, ConstraintShapeError
 from portfolio_rebalancer.models import (
     BoundaryModel,
@@ -65,21 +66,21 @@ def _format_field_path(parts: Sequence[object]) -> str | None:
     return path or None
 
 
-def _schema_error_code(error: SchemaValidationError) -> str:
+def _schema_error_code(error: SchemaValidationError) -> ErrorCode:
     validator = error.validator
     if validator == "required":
-        return "REQUIRED_FIELD_MISSING"
+        return ErrorCode.REQUIRED_FIELD_MISSING
     if validator == "additionalProperties":
-        return "UNEXPECTED_FIELD"
+        return ErrorCode.UNEXPECTED_FIELD
     if validator == "type":
-        return "INVALID_FIELD_TYPE"
+        return ErrorCode.INVALID_FIELD_TYPE
     if validator in {
         "minimum",
         "maximum",
         "exclusiveMinimum",
         "exclusiveMaximum",
     }:
-        return "FIELD_VALUE_OUT_OF_RANGE"
+        return ErrorCode.FIELD_VALUE_OUT_OF_RANGE
     if validator in {
         "minItems",
         "maxItems",
@@ -88,28 +89,28 @@ def _schema_error_code(error: SchemaValidationError) -> str:
         "minProperties",
         "maxProperties",
     }:
-        return "FIELD_SIZE_LIMIT_EXCEEDED"
+        return ErrorCode.FIELD_SIZE_LIMIT_EXCEEDED
     if validator in {"format", "pattern"}:
-        return "INVALID_FIELD_FORMAT"
-    return "INVALID_FIELD_VALUE"
+        return ErrorCode.INVALID_FIELD_FORMAT
+    return ErrorCode.INVALID_FIELD_VALUE
 
 
-def _pydantic_error_code(error_type: str) -> str:
+def _pydantic_error_code(error_type: str) -> ErrorCode:
     if error_type == "missing":
-        return "REQUIRED_FIELD_MISSING"
+        return ErrorCode.REQUIRED_FIELD_MISSING
     if error_type == "extra_forbidden":
-        return "UNEXPECTED_FIELD"
+        return ErrorCode.UNEXPECTED_FIELD
     if error_type.endswith("_type"):
-        return "INVALID_FIELD_TYPE"
+        return ErrorCode.INVALID_FIELD_TYPE
     if error_type in {
         "greater_than",
         "greater_than_equal",
         "less_than",
         "less_than_equal",
     }:
-        return "FIELD_VALUE_OUT_OF_RANGE"
+        return ErrorCode.FIELD_VALUE_OUT_OF_RANGE
     if error_type in {"too_short", "too_long"}:
-        return "FIELD_SIZE_LIMIT_EXCEEDED"
+        return ErrorCode.FIELD_SIZE_LIMIT_EXCEEDED
     if error_type in {
         "string_pattern_mismatch",
         "date_parsing",
@@ -118,8 +119,8 @@ def _pydantic_error_code(error_type: str) -> str:
         "datetime_from_date_parsing",
         "timezone_aware",
     }:
-        return "INVALID_FIELD_FORMAT"
-    return "INVALID_FIELD_VALUE"
+        return ErrorCode.INVALID_FIELD_FORMAT
+    return ErrorCode.INVALID_FIELD_VALUE
 
 
 def _value_at_path(payload: object, path: Sequence[object]) -> object:
@@ -209,7 +210,7 @@ def _pydantic_diagnostic(error: dict[str, object], document_name: str) -> Diagno
         if path_parts and str(path_parts[-1]) in CONSTRAINT_RULES:
             path_parts.pop()
         return Diagnostic(
-            code="INVALID_CONSTRAINT_SHAPE",
+            code=ErrorCode.INVALID_CONSTRAINT_SHAPE,
             message=f"{document_name}: {cause.detail}",
             field_path=_format_field_path([*path_parts, cause.field]),
         )
@@ -233,7 +234,7 @@ def _soft_constraint_errors(payload: object) -> list[Diagnostic]:
         if isinstance(constraint, dict) and constraint.get("hard") is False:
             errors.append(
                 Diagnostic(
-                    code="SOFT_CONSTRAINT_UNSUPPORTED",
+                    code=ErrorCode.SOFT_CONSTRAINT_UNSUPPORTED,
                     message=(
                         "user_objective: soft constraints are unsupported in V1; "
                         "hard must be true."
@@ -255,7 +256,7 @@ def _validate_document[ModelT: BoundaryModel](
     except SchemaError as error:
         return [
             Diagnostic(
-                code="CONTRACT_SCHEMA_ERROR",
+                code=ErrorCode.CONTRACT_SCHEMA_ERROR,
                 message=f"{document_name}: {error.message}",
                 field_path=None,
             )
@@ -287,7 +288,7 @@ def _validate_document[ModelT: BoundaryModel](
     except (TypeError, ValueError) as error:
         return [
             Diagnostic(
-                code="INVALID_JSON_DOCUMENT",
+                code=ErrorCode.INVALID_JSON_DOCUMENT,
                 message=f"{document_name}: {error}",
                 field_path=None,
             )
@@ -307,7 +308,7 @@ def _unknown_ticker_errors(
     priced = {asset.ticker for asset in market.assets}
     return [
         Diagnostic(
-            code="UNKNOWN_TICKER",
+            code=ErrorCode.UNKNOWN_TICKER,
             message=(
                 f"portfolio_state: {position.ticker} is held at "
                 f"positions[{index}].ticker but absent from market_data.assets"

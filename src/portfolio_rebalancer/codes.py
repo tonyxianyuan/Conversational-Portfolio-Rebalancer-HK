@@ -1,0 +1,41 @@
+"""The closed set of diagnostic codes carried in ``warnings`` and ``errors``.
+
+A code is part of the public contract: callers branch on it, so a typo must be a
+type error rather than a silently new code. ``Diagnostic.code`` is typed with
+this enum, and the response schema additionally constrains the wire format to
+``^[A-Z][A-Z0-9_]*$`` so a free string cannot slip through serialisation.
+
+Statuses (``OK``, ``INPUT_ERROR``, ...) are a different vocabulary and are not
+listed here.
+"""
+
+from enum import StrEnum
+
+
+class ErrorCode(StrEnum):
+    """Every diagnostic code the system may emit."""
+
+    # Document structure, as reported by the JSON Schema layer.
+    REQUIRED_FIELD_MISSING = "REQUIRED_FIELD_MISSING"
+    UNEXPECTED_FIELD = "UNEXPECTED_FIELD"
+    INVALID_FIELD_TYPE = "INVALID_FIELD_TYPE"
+    FIELD_VALUE_OUT_OF_RANGE = "FIELD_VALUE_OUT_OF_RANGE"
+    FIELD_SIZE_LIMIT_EXCEEDED = "FIELD_SIZE_LIMIT_EXCEEDED"
+    INVALID_FIELD_FORMAT = "INVALID_FIELD_FORMAT"
+    INVALID_FIELD_VALUE = "INVALID_FIELD_VALUE"
+
+    # Transport and parse failures before any document semantics run.
+    INVALID_JSON = "INVALID_JSON"
+    INVALID_JSON_DOCUMENT = "INVALID_JSON_DOCUMENT"
+    FILE_READ_ERROR = "FILE_READ_ERROR"
+    INPUT_TOO_LARGE = "INPUT_TOO_LARGE"
+
+    # Boundary rules that the typed layer owns.
+    SOFT_CONSTRAINT_UNSUPPORTED = "SOFT_CONSTRAINT_UNSUPPORTED"
+    INVALID_CONSTRAINT_SHAPE = "INVALID_CONSTRAINT_SHAPE"
+    DUPLICATE_TICKER = "DUPLICATE_TICKER"
+    UNKNOWN_TICKER = "UNKNOWN_TICKER"
+
+    # Contract and lifecycle conditions.
+    CONTRACT_SCHEMA_ERROR = "CONTRACT_SCHEMA_ERROR"
+    PHASE1_PLACEHOLDER = "PHASE1_PLACEHOLDER"

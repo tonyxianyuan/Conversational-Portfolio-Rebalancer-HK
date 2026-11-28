@@ -9,6 +9,7 @@ import time
 from collections.abc import Sequence
 from pathlib import Path
 
+from portfolio_rebalancer.codes import ErrorCode
 from portfolio_rebalancer.logging_config import (
     configure_logging,
     new_request_id,
@@ -56,7 +57,7 @@ _FIXED_FALLBACK_RESPONSE: dict[str, object] = {
     "constraint_relaxation_proposal": None,
     "errors": [
         {
-            "code": "CONTRACT_SCHEMA_ERROR",
+            "code": str(ErrorCode.CONTRACT_SCHEMA_ERROR),
             "message": "response validation failed and the fixed fallback was used",
             "field_path": None,
         }
@@ -94,7 +95,7 @@ def _read_documents(
         except OSError as error:
             errors.append(
                 Diagnostic(
-                    code="FILE_READ_ERROR",
+                    code=ErrorCode.FILE_READ_ERROR,
                     message=f"{document_name}: unable to read {path.name}: {error}",
                     field_path=None,
                 )
@@ -104,7 +105,7 @@ def _read_documents(
         if len(raw_bytes) > max_input_bytes:
             errors.append(
                 Diagnostic(
-                    code="INPUT_TOO_LARGE",
+                    code=ErrorCode.INPUT_TOO_LARGE,
                     message=(
                         f"{document_name}: {path.name} exceeds the "
                         f"{max_input_bytes} byte input limit."
@@ -120,7 +121,7 @@ def _read_documents(
         except UnicodeError as error:
             errors.append(
                 Diagnostic(
-                    code="FILE_READ_ERROR",
+                    code=ErrorCode.FILE_READ_ERROR,
                     message=f"{document_name}: unable to read {path.name}: {error}",
                     field_path=None,
                 )
@@ -136,7 +137,7 @@ def _read_documents(
         except json.JSONDecodeError as error:
             errors.append(
                 Diagnostic(
-                    code="INVALID_JSON",
+                    code=ErrorCode.INVALID_JSON,
                     message=(
                         f"{document_name}: invalid JSON at line {error.lineno}, "
                         f"column {error.colno}."
@@ -147,7 +148,7 @@ def _read_documents(
         except ValueError as error:
             errors.append(
                 Diagnostic(
-                    code="INVALID_JSON",
+                    code=ErrorCode.INVALID_JSON,
                     message=f"{document_name}: {error}",
                     field_path=None,
                 )
