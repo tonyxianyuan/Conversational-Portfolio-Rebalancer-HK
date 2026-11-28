@@ -12,13 +12,16 @@ import numpy as np
 import pytest
 
 from portfolio_rebalancer.models import (
+    Asset,
     CorrelationMatrix90d,
     NumericalTolerances,
     PipelineFailure,
 )
 from portfolio_rebalancer.numerical import (
     CorrelationArray,
+    CovarianceResult,
     PSDReport,
+    build_covariance,
     check_psd,
     validate_correlation,
 )
@@ -178,3 +181,46 @@ def test_the_fixture_matrix_passes_the_psd_gate() -> None:
     report = as_report(check_psd(array, 1e-10))
 
     assert report.min_eigenvalue > 0
+
+
+def asset(ticker: str, volatility: float | None) -> Asset:
+    return Asset(
+        ticker=ticker,
+        price_hkd=100.0,
+        beta=1.0,
+        board_lot_size=100,
+        volatility_annual=volatility,
+    )
+
+
+def test_covariance_matches_the_hand_computation() -> None:
+    matrix = correlation_array([[1.0, 0.5], [0.5, 1.0]])
+    assets = [asset("T0", 0.2), asset("T1", 0.3)]
+
+    result = build_covariance(matrix, assets)
+    assert isinstance(result, CovarianceResult), result
+
+    assert result.values[0, 0] == pytest.approx(0.04)
+    assert result.values[0, 1] == pytest.approx(0.03)
+    assert result.values[1, 0] == pytest.approx(0.03)
+    assert result.values[1, 1] == pytest.approx(0.09)
+    assert result.report.n_assets == 2
+    assert result.report.max_off_diagonal_correlation == pytest.approx(0.5)
+
+
+def test_missing_volatility_lists_every_affected_ticker() -> None:
+    matrix = correlation_array(
+        [[1.0, 0.5, 0.2], [0.5, 1.0, 0.1], [0.2, 0.1, 1.0]]
+    )
+
+    failure = as_failure(
+        build_covariance(
+            matrix,
+            [asset("T0", 0.2), asset("T1", None), asset("T2", None)],
+        )
+    )
+
+    assert failure.status == "DATA_INSUFFICIENT"
+    assert [error.code for error in failure.diagnostics] == ["MISSING_VOLATILITY"]
+    message = failure.diagnostics[0].message
+    assert "T1" in message and "T2" in message

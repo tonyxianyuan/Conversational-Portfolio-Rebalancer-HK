@@ -10,6 +10,7 @@ a silently projected matrix would change the risk numbers the client sees
 without leaving a trace in the response.
 """
 
+from collections.abc import Sequence
 from dataclasses import dataclass
 
 import numpy as np
@@ -17,6 +18,7 @@ from numpy.typing import NDArray
 
 from portfolio_rebalancer.codes import ErrorCode
 from portfolio_rebalancer.models import (
+    Asset,
     CorrelationMatrix90d,
     Diagnostic,
     NumericalTolerances,
@@ -126,3 +128,87 @@ def check_psd(
         )
 
     return PSDReport(min_eigenvalue=min_eigenvalue)
+
+
+@dataclass(frozen=True)
+class NumericalQualityReport:
+    """How well conditioned the constructed covariance matrix is."""
+
+    n_assets: int
+    min_eigenvalue: float
+    max_eigenvalue: float
+    condition_number: float
+    max_off_diagonal_correlation: float
+
+
+@dataclass(frozen=True)
+class CovarianceResult:
+    """The covariance matrix plus the evidence a reviewer needs to judge it."""
+
+    values: NDArray[np.float64]
+    report: NumericalQualityReport
+
+
+def build_covariance(
+    matrix: CorrelationArray,
+    assets: Sequence[Asset],
+) -> CovarianceResult | PipelineFailure:
+    """Build ``cov_ij = corr_ij * vol_i * vol_j`` in ticker order.
+
+    A missing annual volatility is reported once, listing every affected
+    ticker, because the caller has to fix them together: returning on the first
+    one would turn a single round trip into several.
+    """
+
+    # Only known volatilities enter the mapping, so a ticker missing from it is
+    # exactly a ticker with no supplied volatility.
+    volatility: dict[str, float] = {
+        asset.ticker: asset.volatility_annual
+        for asset in assets
+        if asset.volatility_annual is not None
+    }
+    missing = [ticker for ticker in matrix.tickers if ticker not in volatility]
+    if missing:
+        return PipelineFailure(
+            status="DATA_INSUFFICIENT",
+            diagnostics=(
+                Diagnostic(
+                    code=ErrorCode.MISSING_VOLATILITY,
+                    message=(
+                        "market_data: volatility_annual is missing for "
+                        f"{len(missing)} universe ticker(s): "
+                        f"{', '.join(missing)}"
+                    ),
+                    field_path="assets",
+                ),
+            ),
+        )
+
+    scales = np.asarray(
+        [volatility[ticker] for ticker in matrix.tickers],
+        dtype=np.float64,
+    )
+    values = matrix.values * np.outer(scales, scales)
+
+    eigenvalues = np.linalg.eigvalsh(values)
+    min_eigenvalue = float(eigenvalues.min())
+    max_eigenvalue = float(eigenvalues.max())
+    size = len(matrix.tickers)
+    if size > 1:
+        upper = np.triu_indices(size, k=1)
+        max_off_diagonal = float(np.abs(matrix.values[upper]).max())
+    else:
+        max_off_diagonal = 0.0
+
+    report = NumericalQualityReport(
+        n_assets=size,
+        min_eigenvalue=min_eigenvalue,
+        max_eigenvalue=max_eigenvalue,
+        # A non-positive eigenvalue means the matrix is singular; reporting an
+        # infinite condition number is the honest reading, not a large guess.
+        condition_number=(
+            float("inf") if min_eigenvalue <= 0 else max_eigenvalue / min_eigenvalue
+        ),
+        max_off_diagonal_correlation=max_off_diagonal,
+    )
+    return CovarianceResult(values=values, report=report)
