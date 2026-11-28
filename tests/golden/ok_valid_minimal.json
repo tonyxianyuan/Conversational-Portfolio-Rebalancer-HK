@@ -2,9 +2,9 @@
   "status": "OK",
   "data_timestamp": "2026-11-27T21:00:00Z",
   "assumptions": [
-    "Transaction costs are taken from the supplied configuration: 1.00 USD fixed plus 2.0 bps per trade; no fee rate was invented.",
+    "Transaction costs are taken from the supplied Hong Kong fee configuration; no fee rate was invented.",
     "Expected returns, volatilities, factor scores, and the daily return series are caller-supplied static values; no market data was fetched.",
-    "The tax estimate uses the supplied US-rule configuration and is not tax advice.",
+    "Hong Kong does not tax capital gains; the realized gain/loss summary is informational and is not tax advice.",
     "Synthetic fixture values are illustrative and hand-computed; they are not the output of the unimplemented Phase 4 metrics module."
   ],
   "warnings": [],
@@ -12,18 +12,18 @@
     {
       "ticker": "AAA",
       "action": "SELL",
-      "share_count": 20,
-      "notional_usd": 3000.0,
+      "share_count": 100,
+      "notional_hkd": 15000.0,
       "percent_of_portfolio_delta": -0.081081,
-      "rationale": "Selling 20 shares of AAA reduces the Technology overweight toward the benchmark while keeping the sector within its 45% limit after rounding."
+      "rationale": "Selling one board lot of AAA reduces the Technology overweight toward the benchmark while keeping the sector within its 45% limit after rounding."
     },
     {
       "ticker": "BBB",
       "action": "BUY",
-      "share_count": 15,
-      "notional_usd": 3000.0,
+      "share_count": 500,
+      "notional_hkd": 15000.0,
       "percent_of_portfolio_delta": 0.081081,
-      "rationale": "Buying 15 shares of BBB redeploys the sale proceeds into Health Care, lowering portfolio volatility from 0.112000 to 0.104800."
+      "rationale": "Buying one board lot of BBB redeploys the sale proceeds into Health Care, lowering portfolio volatility."
     }
   ],
   "pre_post_metrics": {
@@ -49,41 +49,38 @@
     "low_volatility": {"pre": 0.0482, "post": 0.13685, "delta": 0.08865, "coverage_pre": 0.72973, "coverage_post": 0.729794, "method": "Weighted average of supplied asset factor scores over invested holdings; cash excluded."},
     "size": {"pre": 0.42964, "post": 0.39621, "delta": -0.03343, "coverage_pre": 0.72973, "coverage_post": 0.729794, "method": "Weighted average of supplied asset factor scores over invested holdings; cash excluded."}
   },
-  "tax_impact_estimate": {
+  "realized_gain_loss_summary": {
     "status": "CALCULATED",
     "lots": [
-      {"ticker": "AAA", "lot_id": "AAA-2025-001", "sale_shares": 20, "proceeds_usd": 3000.0, "cost_basis_usd": 2400.0, "realized_gain_loss_usd": 600.0, "holding_period": "LONG_TERM", "estimated_tax_usd": 90.0}
+      {"ticker": "AAA", "lot_id": "AAA-2025-001", "sale_shares": 100, "proceeds_hkd": 15000.0, "cost_basis_hkd": 12000.0, "realized_gain_loss_hkd": 3000.0, "holding_period_days": 530}
     ],
-    "total_realized_gain_loss_usd": 600.0,
-    "total_estimated_tax_usd": 90.0,
-    "wash_sale_risks": [
-      {"ticker": "AAA", "lot_id": "AAA-2025-001", "wash_sale_risk": false, "evidence": "No replacement purchase of AAA within the configured 30-day window appears in the supplied data."}
-    ],
-    "assumptions": ["FIFO lot relief per the supplied configuration.", "Estimate uses the supplied US-rule configuration and is not tax advice."],
+    "total_realized_gain_loss_hkd": 3000.0,
+    "taxes_applicable": false,
+    "assumptions": ["Hong Kong does not tax capital gains on share disposals.", "This summary is informational and is not tax advice."],
     "warnings": []
   },
   "constraint_compliance_check": {
     "all_satisfied": true,
     "rechecked_after_rounding": true,
     "checks": [
-      {"constraint_id": "C1", "description": "MAX_SECTOR_WEIGHT Technology at or below 45%.", "result": "PASS", "post_trade_value": 0.324352, "limit": 0.45, "buffer": 0.125648, "unit": "DECIMAL", "evidence": "Post-trade Technology weight recomputed from rounded shares: 12000.0 / 36996.8 = 0.324352.", "rechecked_after_rounding": true},
+      {"constraint_id": "C1", "description": "MAX_SECTOR_WEIGHT Technology at or below 45%.", "result": "PASS", "post_trade_value": 0.324352, "limit": 0.45, "buffer": 0.125648, "unit": "DECIMAL", "evidence": "Post-trade Technology weight recomputed from rounded shares and final cash.", "rechecked_after_rounding": true},
       {"constraint_id": "C2", "description": "MAX_POSITION_WEIGHT AAA at or below 50%.", "result": "PASS", "post_trade_value": 0.324352, "limit": 0.5, "buffer": 0.175648, "unit": "DECIMAL", "evidence": "Post-trade AAA weight recomputed from rounded shares and final cash.", "rechecked_after_rounding": true}
     ]
   },
   "execution_notes": {
-    "order_sequence": ["trade[0] SELL AAA executes before trade[1] BUY BBB because sale proceeds fund the purchase."],
+    "order_sequence": ["SELL AAA", "BUY BBB"],
     "liquidity_flags": [
-      {"ticker": "AAA", "flag": "NORMAL", "average_daily_volume_20d": 2500000, "trade_to_adv_ratio": 0.000008, "reason": "20 shares against a 20-day average daily volume of 2,500,000 shares is immaterial."},
-      {"ticker": "BBB", "flag": "NORMAL", "average_daily_volume_20d": 1800000, "trade_to_adv_ratio": 0.000008, "reason": "15 shares against a 20-day average daily volume of 1,800,000 shares is immaterial."}
+      {"ticker": "AAA", "flag": "NORMAL", "average_daily_volume_20d": 2500000, "trade_to_adv_ratio": 0.00004, "reason": "One board lot against a 20-day average daily volume of 2,500,000 shares is immaterial."},
+      {"ticker": "BBB", "flag": "NORMAL", "average_daily_volume_20d": 1800000, "trade_to_adv_ratio": 0.00028, "reason": "One board lot against a 20-day average daily volume of 1,800,000 shares is immaterial."}
     ],
     "orders": [
-      {"ticker": "AAA", "recommended_order_type": "LIMIT", "limit_price_usd": null, "reason": "Input prices are static and no market-order policy was supplied; a limit price requires an authorized pricing rule."},
-      {"ticker": "BBB", "recommended_order_type": "LIMIT", "limit_price_usd": null, "reason": "Input prices are static and no market-order policy was supplied; a limit price requires an authorized pricing rule."}
+      {"ticker": "AAA", "recommended_order_type": "LIMIT", "limit_price_hkd": null, "reason": "Input prices are static and no market-order policy was supplied; a limit price requires an authorized pricing rule."},
+      {"ticker": "BBB", "recommended_order_type": "LIMIT", "limit_price_hkd": null, "reason": "Input prices are static and no market-order policy was supplied; a limit price requires an authorized pricing rule."}
     ],
     "human_review_required": true,
     "execution_disclaimer": "These are recommendations only; no order has been sent, and execution requires human review."
   },
-  "one_paragraph_rationale": "The proposal sells 20 shares of AAA and buys 15 shares of BBB, moving the portfolio toward the benchmark while keeping Technology at 32.44% against its 45% limit and AAA at 32.44% against its 50% limit; estimated annual volatility improves from 11.20% to 10.48%, a 20-share sale of AAA realizes an estimated 600.00 USD long-term gain (90.00 USD estimated tax under the supplied configuration, not tax advice), both hard constraints pass after whole-share rounding, and every order remains subject to human review before any execution.",
+  "one_paragraph_rationale": "The proposal sells one board lot of AAA and buys one board lot of BBB, moving the portfolio toward the benchmark while keeping Technology at 32.44% against its 45% limit and AAA at 32.44% against its 50% limit; estimated annual volatility improves from 11.20% to 10.48%, the sale realizes an estimated 3,000.00 HKD gain (informational only, Hong Kong does not tax capital gains), both hard constraints pass after whole-board-lot rounding, and every order remains subject to human review before any execution.",
   "constraint_relaxation_proposal": null,
   "errors": null
 }

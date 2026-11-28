@@ -4,35 +4,35 @@
   "assets": [
     {
       "ticker": "AAA",
-      "price_usd": 150.0,
+      "price_hkd": 150.0,
       "beta": 1.10,
       "expected_return_annual": 0.09,
       "volatility_annual": 0.22,
       "average_daily_volume_20d": 2500000,
       "spread_bps": 3.0,
-      "share_increment": 1,
+      "board_lot_size": 1,
       "factor_exposures": {"growth": 0.8, "value": -0.3, "momentum": 0.5, "quality": 0.4, "low_volatility": -0.3, "size": 0.6}
     },
     {
       "ticker": "BBB",
-      "price_usd": 200.0,
+      "price_hkd": 200.0,
       "beta": 0.80,
       "expected_return_annual": 0.06,
       "volatility_annual": 0.16,
       "average_daily_volume_20d": 1800000,
       "spread_bps": 4.0,
-      "share_increment": 1,
+      "board_lot_size": 1,
       "factor_exposures": {"growth": -0.2, "value": 0.6, "momentum": 0.1, "quality": 0.7, "low_volatility": 0.5, "size": 0.3}
     },
     {
       "ticker": "CCC",
-      "price_usd": 80.0,
+      "price_hkd": 80.0,
       "beta": 1.00,
       "expected_return_annual": 0.05,
       "volatility_annual": 0.18,
       "average_daily_volume_20d": 900000,
       "spread_bps": 6.5,
-      "share_increment": 1,
+      "board_lot_size": 1,
       "factor_exposures": {"growth": -0.4, "value": 0.8, "momentum": -0.1, "quality": 0.2, "low_volatility": 0.4, "size": -0.2}
     }
   ],

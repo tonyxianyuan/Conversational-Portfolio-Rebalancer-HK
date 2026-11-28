@@ -21,9 +21,8 @@
     "rounding": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["default_share_increment", "money_decimals", "weight_decimals", "metric_decimals"],
+      "required": ["money_decimals", "weight_decimals", "metric_decimals"],
       "properties": {
-        "default_share_increment": {"type": "integer", "minimum": 1, "maximum": 1000000},
         "money_decimals": {"type": "integer", "minimum": 0, "maximum": 6},
         "weight_decimals": {"type": "integer", "minimum": 0, "maximum": 10},
         "metric_decimals": {"type": "integer", "minimum": 0, "maximum": 10}
@@ -51,23 +50,23 @@
     "transaction_costs": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["fixed_usd_per_trade", "bps_per_trade"],
+      "required": [
+        "stamp_duty_bps",
+        "trading_fee_bps",
+        "sfc_levy_bps",
+        "frc_levy_bps",
+        "other_fee_bps",
+        "fixed_hkd_per_trade",
+        "min_trade_notional_hkd"
+      ],
       "properties": {
-        "fixed_usd_per_trade": {"type": "number", "minimum": 0},
-        "bps_per_trade": {"type": "number", "minimum": 0, "maximum": 1000}
-      }
-    },
-    "tax": {
-      "type": "object",
-      "additionalProperties": false,
-      "required": ["jurisdiction", "short_term_rate", "long_term_rate", "long_term_holding_days", "wash_sale_window_days", "lot_relief_method"],
-      "properties": {
-        "jurisdiction": {"const": "US"},
-        "short_term_rate": {"type": "number", "minimum": 0, "maximum": 1},
-        "long_term_rate": {"type": "number", "minimum": 0, "maximum": 1},
-        "long_term_holding_days": {"type": "integer", "minimum": 1},
-        "wash_sale_window_days": {"type": "integer", "minimum": 0},
-        "lot_relief_method": {"const": "FIFO"}
+        "stamp_duty_bps": {"type": "number", "minimum": 0, "maximum": 1000},
+        "trading_fee_bps": {"type": "number", "minimum": 0, "maximum": 1000},
+        "sfc_levy_bps": {"type": "number", "minimum": 0, "maximum": 1000},
+        "frc_levy_bps": {"type": "number", "minimum": 0, "maximum": 1000},
+        "other_fee_bps": {"type": "number", "minimum": 0, "maximum": 1000},
+        "fixed_hkd_per_trade": {"type": "number", "minimum": 0},
+        "min_trade_notional_hkd": {"type": "number", "minimum": 0}
       }
     }
   }

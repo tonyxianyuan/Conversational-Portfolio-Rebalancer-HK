@@ -3,7 +3,7 @@
   "risk_free_rate_annual": 0.03,
   "sortino_mar_annual": 0.0,
   "data_policy": {"max_input_timestamp_skew_seconds": 3600, "max_data_age_seconds": null, "allow_stale_data": false},
-  "rounding": {"default_share_increment": 1, "money_decimals": 2, "weight_decimals": 6, "metric_decimals": 6},
+  "rounding": {"money_decimals": 2, "weight_decimals": 6, "metric_decimals": 6},
   "numerical_tolerances": {"weight_sum": 1e-8, "constraint": 1e-8, "matrix_psd": 1e-10},
   "optimization": {"solver": "CLARABEL", "max_iterations": null}
 }

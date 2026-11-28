@@ -2,16 +2,47 @@
   "schema_version": "1.0.0",
   "as_of": "2026-11-27T21:00:00Z",
   "assets": [
-    {"ticker": "AAA", "price_usd": 150.0, "beta": 1.10},
-    {"ticker": "BBB", "price_usd": 200.0, "beta": 0.80},
-    {"ticker": "CCC", "price_usd": 80.0, "beta": 1.00}
+    {
+      "ticker": "AAA",
+      "price_hkd": 150.0,
+      "beta": 1.1,
+      "board_lot_size": 100
+    },
+    {
+      "ticker": "BBB",
+      "price_hkd": 200.0,
+      "beta": 0.8,
+      "board_lot_size": 500
+    },
+    {
+      "ticker": "CCC",
+      "price_hkd": 80.0,
+      "beta": 1.0,
+      "board_lot_size": 1000
+    }
   ],
   "correlation_matrix_90d": {
-    "tickers": ["AAA", "BBB", "CCC"],
+    "tickers": [
+      "AAA",
+      "BBB",
+      "CCC"
+    ],
     "values": [
-      [1.0, 0.25, 0.30],
-      [0.25, 1.0, 0.20],
-      [0.30, 0.20, 1.0]
+      [
+        1.0,
+        0.25,
+        0.3
+      ],
+      [
+        0.25,
+        1.0,
+        0.2
+      ],
+      [
+        0.3,
+        0.2,
+        1.0
+      ]
     ]
   }
 }

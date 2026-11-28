@@ -4,54 +4,119 @@
   "assets": [
     {
       "ticker": "AAA",
-      "price_usd": 150.0,
-      "beta": 1.10,
+      "price_hkd": 150.0,
+      "beta": 1.1,
       "expected_return_annual": 0.09,
       "volatility_annual": 0.22,
       "average_daily_volume_20d": 2500000,
       "spread_bps": 3.0,
-      "share_increment": 1,
-      "factor_exposures": {"growth": 0.8, "value": -0.3, "momentum": 0.5, "quality": 0.4, "low_volatility": -0.3, "size": 0.6}
+      "board_lot_size": 100,
+      "factor_exposures": {
+        "growth": 0.8,
+        "value": -0.3,
+        "momentum": 0.5,
+        "quality": 0.4,
+        "low_volatility": -0.3,
+        "size": 0.6
+      }
     },
     {
       "ticker": "BBB",
-      "price_usd": 200.0,
-      "beta": 0.80,
+      "price_hkd": 200.0,
+      "beta": 0.8,
       "expected_return_annual": 0.06,
       "volatility_annual": 0.16,
       "average_daily_volume_20d": 1800000,
       "spread_bps": 4.0,
-      "share_increment": 1,
-      "factor_exposures": {"growth": -0.2, "value": 0.6, "momentum": 0.1, "quality": 0.7, "low_volatility": 0.5, "size": 0.3}
+      "board_lot_size": 500,
+      "factor_exposures": {
+        "growth": -0.2,
+        "value": 0.6,
+        "momentum": 0.1,
+        "quality": 0.7,
+        "low_volatility": 0.5,
+        "size": 0.3
+      }
     },
     {
       "ticker": "CCC",
-      "price_usd": 80.0,
-      "beta": 1.00,
+      "price_hkd": 80.0,
+      "beta": 1.0,
       "expected_return_annual": 0.05,
       "volatility_annual": 0.18,
       "average_daily_volume_20d": 900000,
       "spread_bps": 6.5,
-      "share_increment": 1,
-      "factor_exposures": {"growth": -0.4, "value": 0.8, "momentum": -0.1, "quality": 0.2, "low_volatility": 0.4, "size": -0.2}
+      "board_lot_size": 1000,
+      "factor_exposures": {
+        "growth": -0.4,
+        "value": 0.8,
+        "momentum": -0.1,
+        "quality": 0.2,
+        "low_volatility": 0.4,
+        "size": -0.2
+      }
     }
   ],
   "correlation_matrix_90d": {
-    "tickers": ["AAA", "BBB", "CCC"],
+    "tickers": [
+      "AAA",
+      "BBB",
+      "CCC"
+    ],
     "values": [
-      [1.0, 0.25, 0.30],
-      [0.25, 1.0, 0.20],
-      [0.30, 0.20, 1.0]
+      [
+        1.0,
+        0.25,
+        0.3
+      ],
+      [
+        0.25,
+        1.0,
+        0.2
+      ],
+      [
+        0.3,
+        0.2,
+        1.0
+      ]
     ]
   },
   "return_series": {
     "frequency": "DAILY",
     "return_type": "SIMPLE",
     "rows": [
-      {"date": "2026-11-24", "returns": {"AAA": 0.004, "BBB": -0.002, "CCC": 0.001}},
-      {"date": "2026-11-25", "returns": {"AAA": -0.006, "BBB": 0.003, "CCC": -0.002}},
-      {"date": "2026-11-26", "returns": {"AAA": 0.008, "BBB": 0.001, "CCC": 0.004}},
-      {"date": "2026-11-27", "returns": {"AAA": 0.002, "BBB": -0.004, "CCC": 0.003}}
+      {
+        "date": "2026-11-24",
+        "returns": {
+          "AAA": 0.004,
+          "BBB": -0.002,
+          "CCC": 0.001
+        }
+      },
+      {
+        "date": "2026-11-25",
+        "returns": {
+          "AAA": -0.006,
+          "BBB": 0.003,
+          "CCC": -0.002
+        }
+      },
+      {
+        "date": "2026-11-26",
+        "returns": {
+          "AAA": 0.008,
+          "BBB": 0.001,
+          "CCC": 0.004
+        }
+      },
+      {
+        "date": "2026-11-27",
+        "returns": {
+          "AAA": 0.002,
+          "BBB": -0.004,
+          "CCC": 0.003
+        }
+      }
     ]
   }
 }

@@ -14,16 +14,16 @@
       "items": {
         "type": "object",
         "additionalProperties": false,
-        "required": ["ticker", "price_usd", "beta"],
+        "required": ["ticker", "price_hkd", "beta", "board_lot_size"],
         "properties": {
           "ticker": {"type": "string", "pattern": "^[A-Z0-9.-]{1,20}$"},
-          "price_usd": {"type": "number", "exclusiveMinimum": 0},
+          "price_hkd": {"type": "number", "exclusiveMinimum": 0},
           "beta": {"type": "number", "minimum": -10, "maximum": 10},
           "expected_return_annual": {"type": ["number", "null"], "minimum": -1, "maximum": 1},
           "volatility_annual": {"type": ["number", "null"], "exclusiveMinimum": 0, "maximum": 5},
           "average_daily_volume_20d": {"type": ["number", "null"], "minimum": 0},
           "spread_bps": {"type": ["number", "null"], "minimum": 0, "maximum": 1000},
-          "share_increment": {"type": ["integer", "null"], "minimum": 1},
+          "board_lot_size": {"type": "integer", "minimum": 1},
           "factor_exposures": {
             "type": "object",
             "additionalProperties": false,

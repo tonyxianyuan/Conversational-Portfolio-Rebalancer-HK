@@ -10,7 +10,7 @@
   "pre_post_metrics": null,
   "sector_exposures_pre_post": null,
   "factor_exposures": null,
-  "tax_impact_estimate": null,
+  "realized_gain_loss_summary": null,
   "constraint_compliance_check": {
     "all_satisfied": false,
     "rechecked_after_rounding": false,

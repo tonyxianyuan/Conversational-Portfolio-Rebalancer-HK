@@ -12,7 +12,7 @@
     "pre_post_metrics",
     "sector_exposures_pre_post",
     "factor_exposures",
-    "tax_impact_estimate",
+    "realized_gain_loss_summary",
     "constraint_compliance_check",
     "execution_notes",
     "one_paragraph_rationale",
@@ -58,8 +58,8 @@
     "factor_exposures": {
       "$ref": "#/$defs/factorExposures"
     },
-    "tax_impact_estimate": {
-      "$ref": "#/$defs/taxImpactEstimate"
+    "realized_gain_loss_summary": {
+      "$ref": "#/$defs/realizedGainLossSummary"
     },
     "constraint_compliance_check": {
       "$ref": "#/$defs/constraintComplianceCheck"
@@ -103,7 +103,7 @@
         "ticker",
         "action",
         "share_count",
-        "notional_usd",
+        "notional_hkd",
         "percent_of_portfolio_delta",
         "rationale"
       ],
@@ -111,7 +111,7 @@
         "ticker": {"type": "string", "pattern": "^[A-Z0-9.-]{1,20}$"},
         "action": {"type": "string", "enum": ["BUY", "SELL"]},
         "share_count": {"type": "integer", "minimum": 1},
-        "notional_usd": {"type": "number", "exclusiveMinimum": 0},
+        "notional_hkd": {"type": "number", "exclusiveMinimum": 0},
         "percent_of_portfolio_delta": {"type": "number"},
         "rationale": {"type": "string", "minLength": 1}
       }
@@ -214,50 +214,36 @@
         "size": {"$ref": "#/$defs/factorBlock"}
       }
     },
-    "taxLot": {
+    "gainLossLot": {
       "type": "object",
       "additionalProperties": false,
       "required": [
         "ticker",
         "lot_id",
         "sale_shares",
-        "proceeds_usd",
-        "cost_basis_usd",
-        "realized_gain_loss_usd",
-        "holding_period",
-        "estimated_tax_usd"
+        "proceeds_hkd",
+        "cost_basis_hkd",
+        "realized_gain_loss_hkd",
+        "holding_period_days"
       ],
       "properties": {
         "ticker": {"type": "string", "pattern": "^[A-Z0-9.-]{1,20}$"},
-        "lot_id": {"type": "string", "minLength": 1},
+        "lot_id": {"type": "string", "minLength": 1, "maxLength": 100},
         "sale_shares": {"type": "integer", "minimum": 1},
-        "proceeds_usd": {"type": "number"},
-        "cost_basis_usd": {"type": "number"},
-        "realized_gain_loss_usd": {"$ref": "#/$defs/nullableNumber"},
-        "holding_period": {"$ref": "#/$defs/nullableString"},
-        "estimated_tax_usd": {"$ref": "#/$defs/nullableNumber"}
+        "proceeds_hkd": {"type": "number", "minimum": 0},
+        "cost_basis_hkd": {"type": "number", "minimum": 0},
+        "realized_gain_loss_hkd": {"$ref": "#/$defs/nullableNumber"},
+        "holding_period_days": {"$ref": "#/$defs/nullableNumber"}
       }
     },
-    "washSaleRisk": {
-      "type": "object",
-      "additionalProperties": false,
-      "required": ["ticker", "lot_id", "wash_sale_risk", "evidence"],
-      "properties": {
-        "ticker": {"type": "string", "pattern": "^[A-Z0-9.-]{1,20}$"},
-        "lot_id": {"type": "string", "minLength": 1},
-        "wash_sale_risk": {"type": ["boolean", "null"]},
-        "evidence": {"type": "string", "minLength": 1}
-      }
-    },
-    "taxImpactEstimate": {
+    "realizedGainLossSummary": {
       "type": ["object", "null"],
       "additionalProperties": false,
       "required": [
         "status",
         "lots",
-        "total_realized_gain_loss_usd",
-        "total_estimated_tax_usd",
-        "wash_sale_risks",
+        "total_realized_gain_loss_hkd",
+        "taxes_applicable",
         "assumptions",
         "warnings"
       ],
@@ -268,14 +254,10 @@
         },
         "lots": {
           "type": "array",
-          "items": {"$ref": "#/$defs/taxLot"}
+          "items": {"$ref": "#/$defs/gainLossLot"}
         },
-        "total_realized_gain_loss_usd": {"$ref": "#/$defs/nullableNumber"},
-        "total_estimated_tax_usd": {"$ref": "#/$defs/nullableNumber"},
-        "wash_sale_risks": {
-          "type": "array",
-          "items": {"$ref": "#/$defs/washSaleRisk"}
-        },
+        "total_realized_gain_loss_hkd": {"$ref": "#/$defs/nullableNumber"},
+        "taxes_applicable": {"const": false},
         "assumptions": {
           "type": "array",
           "items": {"type": "string", "minLength": 1}
@@ -352,14 +334,14 @@
     "orderNote": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["ticker", "recommended_order_type", "limit_price_usd", "reason"],
+      "required": ["ticker", "recommended_order_type", "limit_price_hkd", "reason"],
       "properties": {
         "ticker": {"type": "string", "pattern": "^[A-Z0-9.-]{1,20}$"},
         "recommended_order_type": {
           "type": "string",
           "enum": ["LIMIT", "MARKET"]
         },
-        "limit_price_usd": {"$ref": "#/$defs/nullableNumber"},
+        "limit_price_hkd": {"$ref": "#/$defs/nullableNumber"},
         "reason": {"type": "string", "minLength": 1}
       }
     },

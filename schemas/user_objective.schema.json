@@ -23,11 +23,11 @@
               "id": {"type": "string", "minLength": 1, "maxLength": 100},
               "type": {
                 "type": "string",
-                "enum": ["MIN_POSITION_WEIGHT", "MAX_POSITION_WEIGHT", "MIN_SECTOR_WEIGHT", "MAX_SECTOR_WEIGHT", "MAX_SECTOR_ACTIVE_WEIGHT", "MIN_EXPECTED_RETURN", "MAX_VOLATILITY", "MIN_BETA", "MAX_BETA", "MAX_TRACKING_ERROR", "MAX_TURNOVER", "MAX_TRADES", "MIN_CASH_WEIGHT", "MAX_CASH_WEIGHT", "MAX_TOP5_WEIGHT", "MIN_FACTOR_EXPOSURE", "MAX_FACTOR_EXPOSURE", "MAX_REALIZED_GAIN_USD"]
+                "enum": ["MIN_POSITION_WEIGHT", "MAX_POSITION_WEIGHT", "MIN_SECTOR_WEIGHT", "MAX_SECTOR_WEIGHT", "MAX_SECTOR_ACTIVE_WEIGHT", "MIN_EXPECTED_RETURN", "MAX_VOLATILITY", "MIN_BETA", "MAX_BETA", "MAX_TRACKING_ERROR", "MAX_TURNOVER", "MAX_TRADES", "MIN_CASH_WEIGHT", "MAX_CASH_WEIGHT", "MAX_TOP5_WEIGHT", "MIN_FACTOR_EXPOSURE", "MAX_FACTOR_EXPOSURE", "MAX_REALIZED_GAIN_HKD"]
               },
               "target": {"type": "string", "maxLength": 100},
               "value": {"type": "number"},
-              "unit": {"type": "string", "enum": ["DECIMAL", "USD", "RATIO", "COUNT"]},
+              "unit": {"type": "string", "enum": ["DECIMAL", "HKD", "RATIO", "COUNT"]},
               "hard": {"const": true},
               "source_text": {"type": "string", "maxLength": 2000}
             }
