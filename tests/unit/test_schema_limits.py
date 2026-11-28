@@ -115,8 +115,91 @@ def _return_rows(count: int) -> dict[str, Any]:
     return market
 
 
+def _objective() -> dict[str, Any]:
+    return _load(VALID_DIR, "user_objective.json")
+
+
+def _config() -> dict[str, Any]:
+    return _load(VALID_DIR, "calculation_config.json")
+
+
+def _objective_text(length: int) -> dict[str, Any]:
+    objective = _objective()
+    objective["text"] = "x" * length
+    return objective
+
+
+def _constraints(count: int) -> dict[str, Any]:
+    objective = _objective()
+    template = objective["structured_constraints"][0]
+    objective["structured_constraints"] = [
+        {**copy.deepcopy(template), "id": f"C{index:04d}"} for index in range(count)
+    ]
+    return objective
+
+
+def _benchmark_weights(count: int) -> dict[str, Any]:
+    portfolio = _portfolio()
+    portfolio["benchmark"]["weights"] = {
+        f"B{index:04d}": 0.001 for index in range(count)
+    }
+    return portfolio
+
+
+def _benchmark_sectors(count: int) -> dict[str, Any]:
+    portfolio = _portfolio()
+    portfolio["benchmark"]["sector_exposures"] = {
+        f"Sector{index:04d}": 0.001 for index in range(count)
+    }
+    return portfolio
+
+
+def _annualization(value: int) -> dict[str, Any]:
+    config = _config()
+    config["annualization_factor"] = value
+    return config
+
+
+def _risk_free(value: float) -> dict[str, Any]:
+    config = _config()
+    config["risk_free_rate_annual"] = value
+    return config
+
+
+def _money_decimals(value: int) -> dict[str, Any]:
+    config = _config()
+    config["rounding"]["money_decimals"] = value
+    return config
+
+
+def _stamp_duty(value: float) -> dict[str, Any]:
+    config = _config()
+    config["transaction_costs"]["stamp_duty_bps"] = value
+    return config
+
+
+def _beta(value: float) -> dict[str, Any]:
+    market = _market()
+    market["assets"][0]["beta"] = value
+    return market
+
+
+def _volatility(value: float) -> dict[str, Any]:
+    market = _market()
+    market["assets"][0]["volatility_annual"] = value
+    return market
+
+
+def _spread(value: float) -> dict[str, Any]:
+    market = _market()
+    market["assets"][0]["spread_bps"] = value
+    return market
+
+
 PS = "portfolio_state.schema.json"
 MD = "market_data.schema.json"
+UO = "user_objective.schema.json"
+CC = "calculation_config.schema.json"
 
 LIMIT_CASES: list[tuple[str, str, str, Callable[[], dict[str, Any]]]] = [
     ("positions-501", PS, "maxItems", lambda: _positions(501)),
@@ -125,6 +208,20 @@ LIMIT_CASES: list[tuple[str, str, str, Callable[[], dict[str, Any]]]] = [
     ("correlation-tickers-501", MD, "maxItems", lambda: _correlation_tickers(501)),
     ("correlation-rows-501", MD, "maxItems", lambda: _correlation_rows(501)),
     ("return-rows-3001", MD, "maxItems", lambda: _return_rows(3001)),
+    ("objective-text-2001", UO, "maxLength", lambda: _objective_text(2001)),
+    ("constraints-51", UO, "maxItems", lambda: _constraints(51)),
+    ("benchmark-weights-501", PS, "maxProperties", lambda: _benchmark_weights(501)),
+    ("benchmark-sectors-101", PS, "maxProperties", lambda: _benchmark_sectors(101)),
+    ("annualization-0", CC, "minimum", lambda: _annualization(0)),
+    ("annualization-367", CC, "maximum", lambda: _annualization(367)),
+    ("risk-free-negative-2", CC, "minimum", lambda: _risk_free(-2.0)),
+    ("risk-free-2", CC, "maximum", lambda: _risk_free(2.0)),
+    ("money-decimals-7", CC, "maximum", lambda: _money_decimals(7)),
+    ("stamp-duty-bps-1001", CC, "maximum", lambda: _stamp_duty(1001.0)),
+    ("beta-11", MD, "maximum", lambda: _beta(11.0)),
+    ("beta-minus-11", MD, "minimum", lambda: _beta(-11.0)),
+    ("volatility-5.1", MD, "maximum", lambda: _volatility(5.1)),
+    ("spread-bps-1001", MD, "maximum", lambda: _spread(1001.0)),
 ]
 
 
