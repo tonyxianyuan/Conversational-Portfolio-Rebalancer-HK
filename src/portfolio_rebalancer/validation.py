@@ -13,6 +13,7 @@ from jsonschema.exceptions import SchemaError, best_match
 from jsonschema.exceptions import ValidationError as SchemaValidationError
 from pydantic import ValidationError
 
+from portfolio_rebalancer.constraint_rules import CONSTRAINT_RULES, ConstraintShapeError
 from portfolio_rebalancer.models import (
     BoundaryModel,
     CalculationConfig,
@@ -189,6 +190,23 @@ def _schema_diagnostic(
 def _pydantic_diagnostic(error: dict[str, object], document_name: str) -> Diagnostic:
     error_type = str(error["type"])
     path_parts = list(cast("tuple[int | str, ...]", error["loc"]))
+
+    # A cross-field rule knows which field it rejected, but a pydantic
+    # model-level error stops at the constraint, so the field is appended here
+    # to keep the path precise to structured_constraints[i].<field>.
+    context = error.get("ctx")
+    cause = context.get("error") if isinstance(context, dict) else None
+    if isinstance(cause, ConstraintShapeError):
+        # A discriminated union appends the tag to the location; drop it so the
+        # path matches the document rather than the union machinery.
+        if path_parts and str(path_parts[-1]) in CONSTRAINT_RULES:
+            path_parts.pop()
+        return Diagnostic(
+            code="INVALID_CONSTRAINT_SHAPE",
+            message=f"{document_name}: {cause.detail}",
+            field_path=_format_field_path([*path_parts, cause.field]),
+        )
+
     return Diagnostic(
         code=_pydantic_error_code(error_type),
         message=f"{document_name}: {error['msg']}",

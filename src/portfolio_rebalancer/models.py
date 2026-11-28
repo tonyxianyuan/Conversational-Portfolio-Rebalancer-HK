@@ -16,6 +16,8 @@ from pydantic import (
     model_validator,
 )
 
+from portfolio_rebalancer.constraint_rules import check_constraint_shape
+
 
 def _coerce_integral_number(value: object) -> object:
     """Accept integral floats such as ``100.0``, exactly as JSON Schema does.
@@ -216,7 +218,6 @@ NumericConstraintType = Literal[
 class ConstraintUnit(StrEnum):
     DECIMAL = "DECIMAL"
     HKD = "HKD"
-    RATIO = "RATIO"
     COUNT = "COUNT"
 
 
@@ -230,6 +231,18 @@ class NumericConstraint(BoundaryModel):
     unit: ConstraintUnit
     hard: Literal[True]
     source_text: Annotated[str, StringConstraints(max_length=2000)] | None = None
+
+    @model_validator(mode="after")
+    def check_cross_field_shape(self) -> "NumericConstraint":
+        """Enforce the type/target/unit/value rules from the single rule table."""
+
+        check_constraint_shape(
+            constraint_type=self.type,
+            target=self.target,
+            unit=self.unit.value,
+            value=self.value,
+        )
+        return self
 
 
 class ExclusionConstraint(BoundaryModel):

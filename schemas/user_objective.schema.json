@@ -13,6 +13,7 @@
     "structured_constraints": {
       "type": "array",
       "maxItems": 50,
+      "$comment": "Cross-field rules (target presence and kind, allowed unit, whole-number value) are enforced by the typed layer in portfolio_rebalancer.constraint_rules; this schema checks structure only, so the two can never disagree.",
       "items": {
         "oneOf": [
           {
@@ -27,7 +28,7 @@
               },
               "target": {"type": "string", "maxLength": 100},
               "value": {"type": "number"},
-              "unit": {"type": "string", "enum": ["DECIMAL", "HKD", "RATIO", "COUNT"]},
+              "unit": {"type": "string", "enum": ["DECIMAL", "HKD", "COUNT"]},
               "hard": {"const": true},
               "source_text": {"type": "string", "maxLength": 2000}
             }
