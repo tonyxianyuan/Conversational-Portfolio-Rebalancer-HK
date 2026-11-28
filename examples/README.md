@@ -1,6 +1,6 @@
 # Synthetic Examples
 
-All fixtures are synthetic and contain no real client or market data. Each directory contains the four input documents defined in `Agent.md`: `portfolio_state.json`, `market_data.json`, `user_objective.json`, and `calculation_config.json`.
+All fixtures are synthetic and contain no real client or market data. Each directory contains the four input documents defined by the versioned schemas under `schemas/`: `portfolio_state.json`, `market_data.json`, `user_objective.json`, and `calculation_config.json`.
 
 | Directory | Purpose | Expected schema-validation outcome | Expected final status (implemented in later phases) |
 |---|---|---|---|
@@ -12,4 +12,4 @@ All fixtures are synthetic and contain no real client or market data. Each direc
 Notes:
 
 - Schema-validation outcomes are enforced by Phase 0 tests. Final-status outcomes are forward references for Phases 1-5 and are documented here so fixtures keep stable expectations as modules are implemented.
-- Do not replace these fixtures with real holdings, real market data, or personal information; see the security rules in `Engineering-Standards.md`.
+- Do not replace these fixtures with real holdings, real market data, or personal information; use synthetic or explicitly authorized data only.
