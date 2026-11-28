@@ -7,6 +7,7 @@ import math
 import sys
 import time
 from collections.abc import Sequence
+from datetime import UTC, datetime
 from pathlib import Path
 
 from portfolio_rebalancer.codes import ErrorCode
@@ -14,11 +15,13 @@ from portfolio_rebalancer.logging_config import (
     configure_logging,
     new_request_id,
 )
-from portfolio_rebalancer.models import Diagnostic
+from portfolio_rebalancer.models import Diagnostic, PipelineFailure
+from portfolio_rebalancer.normalization import normalize
 from portfolio_rebalancer.serialization import (
     ResponseValidationError,
     build_input_error_response,
     build_output_validation_failure_response,
+    build_pipeline_failure_response,
     build_placeholder_response,
     earliest_timestamp,
     serialize_response,
@@ -164,6 +167,7 @@ def run_from_files(
     calculation_config_path: Path,
     *,
     max_input_bytes: int = MAX_INPUT_BYTES,
+    now: datetime | None = None,
 ) -> str:
     """Read four JSON files and return a schema-valid Phase 1 response."""
 
@@ -186,13 +190,27 @@ def run_from_files(
     if isinstance(result, InputError):
         return serialize_response(build_input_error_response(result.errors))
 
-    response = build_placeholder_response(
-        earliest_timestamp(
-            result.portfolio_state.as_of,
-            result.market_data.as_of,
+    timestamp = earliest_timestamp(
+        result.portfolio_state.as_of,
+        result.market_data.as_of,
+    )
+    normalized = normalize(result, now=now if now is not None else datetime.now(UTC))
+    if isinstance(normalized, PipelineFailure):
+        return serialize_response(
+            build_pipeline_failure_response(
+                status=normalized.status,
+                errors=normalized.diagnostics,
+                data_timestamp=timestamp,
+            )
+        )
+
+    return serialize_response(
+        build_placeholder_response(
+            timestamp,
+            assumptions=normalized.assumptions,
+            warnings=normalized.warnings,
         )
     )
-    return serialize_response(response)
 
 
 def _argument_parser() -> argparse.ArgumentParser:

@@ -1,6 +1,7 @@
 """The Phase 1 file entry point must always emit schema-valid JSON."""
 
 import json
+from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
@@ -211,7 +212,7 @@ def test_output_validation_failure_is_reported_instead_of_raised(
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
 ) -> None:
-    def broken_response(_: object) -> dict[str, object]:
+    def broken_response(*_: object, **__: object) -> dict[str, object]:
         return {"status": "OK"}
 
     monkeypatch.setattr(api, "build_placeholder_response", broken_response)
@@ -258,3 +259,52 @@ def test_structured_log_records_are_complete_and_value_free(
 
     # stdout stays pure JSON: the log never shares that channel.
     assert json.loads(captured.out)["status"] == "DATA_INSUFFICIENT"
+
+
+NOW = datetime(2026, 11, 27, 21, 0, tzinfo=UTC)
+
+
+@pytest.mark.parametrize("example", ["valid_minimal", "infeasible_constraints"])
+def test_normalized_examples_still_return_the_placeholder(example: str) -> None:
+    response = json.loads(run_from_files(*_paths(example), now=NOW))
+
+    _assert_valid_response(response)
+    assert response["status"] == "DATA_INSUFFICIENT"
+    assert response["errors"][0]["code"] == "PHASE1_PLACEHOLDER"
+    assert "optimization is not implemented" in response["errors"][0]["message"]
+    assert response["assumptions"], "normalization always registers assumptions"
+    assert response["warnings"] == []
+
+
+def test_missing_volatility_is_reported_as_a_warning() -> None:
+    response = json.loads(run_from_files(*_paths("insufficient_data"), now=NOW))
+
+    _assert_valid_response(response)
+    assert response["status"] == "DATA_INSUFFICIENT"
+    assert [warning["code"] for warning in response["warnings"]] == [
+        "MISSING_VOLATILITY"
+    ]
+    assert response["warnings"][0]["field_path"] == "assets"
+    assert response["errors"][0]["code"] == "PHASE1_PLACEHOLDER"
+
+
+def test_zero_cost_assumption_is_recorded_when_costs_are_absent(
+    tmp_path: Path,
+) -> None:
+    paths = list(_paths("valid_minimal"))
+    config = json.loads(
+        (EXAMPLES_DIR / "valid_minimal" / "calculation_config.json").read_text(
+            encoding="utf-8"
+        )
+    )
+    del config["transaction_costs"]
+    paths[3] = tmp_path / "calculation_config.json"
+    paths[3].write_text(json.dumps(config), encoding="utf-8")
+
+    response = json.loads(run_from_files(*paths, now=NOW))
+
+    _assert_valid_response(response)
+    assert (
+        "Transaction costs are assumed to be zero because no cost "
+        "configuration was supplied." in response["assumptions"]
+    )

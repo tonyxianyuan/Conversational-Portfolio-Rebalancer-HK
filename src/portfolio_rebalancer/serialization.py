@@ -115,34 +115,56 @@ def build_input_error_response(
 
 def build_placeholder_response(
     data_timestamp: datetime | None,
+    *,
+    assumptions: Sequence[str] = (),
+    warnings: Sequence[Diagnostic] = (),
 ) -> dict[str, object]:
-    """Build the explicit Phase 1 placeholder for successfully validated input."""
+    """Build the explicit Phase 1 placeholder for a normalized input set."""
 
     placeholder = Diagnostic(
         code=ErrorCode.PHASE1_PLACEHOLDER,
         message=(
-            "DATA_INSUFFICIENT is a Phase 1 placeholder because downstream "
-            "processing is not implemented; it is not a market-data finding."
+            "pipeline stops after normalization; optimization is not implemented"
         ),
         field_path=None,
     )
     return _minimal_response(
         status="DATA_INSUFFICIENT",
         data_timestamp=data_timestamp,
-        assumptions=[
-            "Only boundary validation ran; no normalization or rebalancing "
-            "calculation was performed."
-        ],
+        assumptions=list(assumptions),
         # Every non-OK status except INFEASIBLE must carry errors, so the
-        # placeholder diagnostic lives in `errors`; `warnings` stays empty for
-        # a non-OK response.
-        warnings=[],
+        # placeholder diagnostic lives in `errors`. Normalization warnings are
+        # carried in `warnings`, which stays empty when there are none.
+        warnings=warnings,
         errors=[placeholder],
         rationale=(
-            "The four inputs passed boundary validation, but this Phase 1 "
-            "vertical slice intentionally stops before normalization and all "
-            "financial calculations; DATA_INSUFFICIENT is an explicit "
+            "The four inputs passed boundary validation and normalization, but "
+            "this Phase 1 vertical slice intentionally stops before constraint "
+            "parsing and optimization; DATA_INSUFFICIENT is an explicit "
             "placeholder status rather than a determination about data quality."
+        ),
+    )
+
+
+def build_pipeline_failure_response(
+    *,
+    status: str,
+    errors: Sequence[Diagnostic],
+    data_timestamp: datetime | None,
+) -> dict[str, object]:
+    """Build a non-OK response for a normalization or numerical failure."""
+
+    if not errors:
+        raise ValueError("pipeline failures require at least one diagnostic")
+    return _minimal_response(
+        status=status,
+        data_timestamp=data_timestamp,
+        assumptions=[],
+        warnings=[],
+        errors=errors,
+        rationale=(
+            f"The request stopped in normalization with status {status}; no "
+            "rebalancing calculation was performed and no trades are proposed."
         ),
     )
 

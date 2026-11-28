@@ -40,6 +40,12 @@ from portfolio_rebalancer.models import (
     PortfolioState,
 )
 from portfolio_rebalancer.money import to_decimal
+from portfolio_rebalancer.numerical import (
+    CovarianceResult,
+    build_covariance,
+    check_psd,
+    validate_correlation,
+)
 from portfolio_rebalancer.validation import ValidatedInputs
 
 
@@ -416,3 +422,107 @@ def reconcile_reported_weights(
                 )
             )
     return tuple(mismatches)
+
+
+ASSUMPTION_WEIGHTS_UNROUNDED = (
+    "Position weights are computed from unrounded market values and cash, "
+    "before any serialization rounding."
+)
+ASSUMPTION_ZERO_COSTS = (
+    "Transaction costs are assumed to be zero because no cost configuration "
+    "was supplied."
+)
+
+
+@dataclass(frozen=True)
+class NormalizedState:
+    """Everything normalization produced, ready for later phases."""
+
+    portfolio: NormalizedPortfolio
+    covariance: CovarianceResult | None
+    assumptions: tuple[str, ...]
+    warnings: tuple[Diagnostic, ...]
+
+
+def _optional_covariance(
+    validated: ValidatedInputs,
+) -> tuple[CovarianceResult | None, Diagnostic | None] | PipelineFailure:
+    """Build the covariance when every asset has a volatility, else warn."""
+
+    assets = validated.market_data.assets
+    if any(asset.volatility_annual is None for asset in assets):
+        return None, Diagnostic(
+            code=ErrorCode.MISSING_VOLATILITY,
+            message=(
+                "market_data.assets: annual volatility is missing for at least "
+                "one universe asset, so no covariance matrix was built"
+            ),
+            field_path="assets",
+        )
+
+    tolerances = validated.calculation_config.numerical_tolerances
+    array = validate_correlation(
+        validated.market_data.correlation_matrix_90d,
+        tolerances,
+    )
+    if isinstance(array, PipelineFailure):
+        return array
+    psd_report = check_psd(array, float(tolerances.matrix_psd))
+    if isinstance(psd_report, PipelineFailure):
+        return psd_report
+
+    built = build_covariance(array, assets)
+    if isinstance(built, PipelineFailure):
+        return built
+    return built, None
+
+
+def normalize(
+    validated: ValidatedInputs,
+    *,
+    now: datetime,
+) -> NormalizedState | PipelineFailure:
+    """Run the normalization stages in order and collect their diagnostics.
+
+    This function never decides the final response status: it returns what
+    normalization found, and the response contract decides what a caller sees.
+    Missing volatilities are therefore a warning with no covariance, not a
+    verdict, because whether they matter depends on the objective.
+    """
+
+    universe_result = build_universe(validated)
+    if isinstance(universe_result, PipelineFailure):
+        return universe_result
+
+    portfolio_result = build_portfolio(universe_result, validated)
+    if isinstance(portfolio_result, PipelineFailure):
+        return portfolio_result
+
+    freshness = check_freshness(validated, now)
+    if isinstance(freshness, PipelineFailure):
+        return freshness
+
+    warnings = [
+        *universe_result.warnings,
+        *freshness,
+        *reconcile_reported_weights(portfolio_result, validated),
+    ]
+
+    covariance, covariance_warning = None, None
+    covariance_result = _optional_covariance(validated)
+    if isinstance(covariance_result, PipelineFailure):
+        return covariance_result
+    covariance, covariance_warning = covariance_result
+    if covariance_warning is not None:
+        warnings.append(covariance_warning)
+
+    assumptions = [ASSUMPTION_WEIGHTS_UNROUNDED]
+    if validated.calculation_config.transaction_costs is None:
+        assumptions.insert(0, ASSUMPTION_ZERO_COSTS)
+
+    return NormalizedState(
+        portfolio=portfolio_result,
+        covariance=covariance,
+        assumptions=tuple(assumptions),
+        warnings=tuple(warnings),
+    )
