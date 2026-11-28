@@ -15,6 +15,8 @@ Apply this priority order without exception:
 
 A mathematically better portfolio is unacceptable if it violates a higher-priority rule.
 
+"Priority order" here means the fixed precedence in which rules are evaluated; it is unrelated to the soft-constraint priorities removed from V1.
+
 ## 2. Non-Negotiable Behavior
 
 - Use only provided or explicitly authorized data.
