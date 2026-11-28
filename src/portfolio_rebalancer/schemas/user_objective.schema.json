@@ -1,0 +1,51 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "user_objective",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["text"],
+  "properties": {
+    "text": {"type": "string", "minLength": 1, "maxLength": 2000},
+    "objective_type": {
+      "type": "string",
+      "enum": ["MINIMIZE_VOLATILITY", "MAXIMIZE_SHARPE", "MINIMIZE_TRACKING_ERROR", "TARGET_RETURN", "MINIMIZE_TURNOVER"]
+    },
+    "structured_constraints": {
+      "type": "array",
+      "maxItems": 50,
+      "items": {
+        "oneOf": [
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["id", "type", "value", "unit", "hard"],
+            "properties": {
+              "id": {"type": "string", "minLength": 1, "maxLength": 100},
+              "type": {
+                "type": "string",
+                "enum": ["MIN_POSITION_WEIGHT", "MAX_POSITION_WEIGHT", "MIN_SECTOR_WEIGHT", "MAX_SECTOR_WEIGHT", "MAX_SECTOR_ACTIVE_WEIGHT", "MIN_EXPECTED_RETURN", "MAX_VOLATILITY", "MIN_BETA", "MAX_BETA", "MAX_TRACKING_ERROR", "MAX_TURNOVER", "MAX_TRADES", "MIN_CASH_WEIGHT", "MAX_CASH_WEIGHT", "MAX_TOP5_WEIGHT", "MIN_FACTOR_EXPOSURE", "MAX_FACTOR_EXPOSURE", "MAX_REALIZED_GAIN_HKD"]
+              },
+              "target": {"type": "string", "maxLength": 100},
+              "value": {"type": "number"},
+              "unit": {"type": "string", "enum": ["DECIMAL", "HKD", "RATIO", "COUNT"]},
+              "hard": {"const": true},
+              "source_text": {"type": "string", "maxLength": 2000}
+            }
+          },
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["id", "type", "target", "hard"],
+            "properties": {
+              "id": {"type": "string", "minLength": 1, "maxLength": 100},
+              "type": {"const": "EXCLUDE_TICKER"},
+              "target": {"type": "string", "maxLength": 20},
+              "hard": {"const": true},
+              "source_text": {"type": "string", "maxLength": 2000}
+            }
+          }
+        ]
+      }
+    }
+  }
+}

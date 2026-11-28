@@ -5,17 +5,14 @@ from collections.abc import Mapping, Sequence
 from dataclasses import asdict
 from datetime import datetime
 from functools import lru_cache
-from pathlib import Path
+from importlib.resources import files
 
 from jsonschema import Draft202012Validator, FormatChecker
 
 from portfolio_rebalancer.models import Diagnostic
 
-RESPONSE_SCHEMA_PATH = (
-    Path(__file__).resolve().parents[2]
-    / "schemas"
-    / "rebalancing_response.schema.json"
-)
+_SCHEMA_BUNDLE = files("portfolio_rebalancer.schemas")
+RESPONSE_SCHEMA_NAME = "rebalancing_response.schema.json"
 
 
 class ResponseValidationError(ValueError):
@@ -24,7 +21,10 @@ class ResponseValidationError(ValueError):
 
 @lru_cache(maxsize=1)
 def _response_validator() -> Draft202012Validator:
-    schema = json.loads(RESPONSE_SCHEMA_PATH.read_text(encoding="utf-8"))
+    # Resources are resolved from the installed package so a built wheel works
+    # outside the source tree.
+    schema_text = (_SCHEMA_BUNDLE / RESPONSE_SCHEMA_NAME).read_text(encoding="utf-8")
+    schema = json.loads(schema_text)
     return Draft202012Validator(schema, format_checker=FormatChecker())
 
 

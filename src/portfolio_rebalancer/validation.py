@@ -5,7 +5,7 @@ import re
 from collections.abc import Sequence
 from dataclasses import dataclass
 from functools import lru_cache
-from pathlib import Path
+from importlib.resources import files
 from typing import cast
 
 from jsonschema import Draft202012Validator, FormatChecker
@@ -22,7 +22,7 @@ from portfolio_rebalancer.models import (
     UserObjective,
 )
 
-SCHEMAS_DIR = Path(__file__).resolve().parents[2] / "schemas"
+_SCHEMA_BUNDLE = files("portfolio_rebalancer.schemas")
 
 
 @dataclass(frozen=True)
@@ -44,8 +44,10 @@ class InputError:
 
 @lru_cache(maxsize=4)
 def _validator(schema_filename: str) -> Draft202012Validator:
-    schema_path = SCHEMAS_DIR / schema_filename
-    schema = json.loads(schema_path.read_text(encoding="utf-8"))
+    # Resources are resolved from the installed package so a built wheel works
+    # outside the source tree.
+    schema_text = (_SCHEMA_BUNDLE / schema_filename).read_text(encoding="utf-8")
+    schema = json.loads(schema_text)
     return Draft202012Validator(schema, format_checker=FormatChecker())
 
 

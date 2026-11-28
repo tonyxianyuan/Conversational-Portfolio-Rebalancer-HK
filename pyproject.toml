@@ -26,8 +26,14 @@ dev = [
 requires = ["hatchling"]
 build-backend = "hatchling.build"
 
+[project.scripts]
+rebalance = "portfolio_rebalancer.api:main"
+
 [tool.hatch.build.targets.wheel]
 packages = ["src/portfolio_rebalancer"]
+# The contracts are data, not Python, so name them explicitly: `artifacts`
+# bypasses VCS-ignore filtering and keeps the wheel self-contained.
+artifacts = ["src/portfolio_rebalancer/schemas/*.schema.json"]
 
 [tool.ruff]
 target-version = "py312"

@@ -1,0 +1,92 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "portfolio_state",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema_version", "as_of", "base_currency", "cash_hkd", "positions"],
+  "properties": {
+    "schema_version": {"const": "1.0.0"},
+    "as_of": {"type": "string", "format": "date-time"},
+    "base_currency": {"const": "HKD"},
+    "cash_hkd": {"type": "number", "minimum": 0},
+    "positions": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 500,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["ticker", "shares", "sector"],
+        "properties": {
+          "ticker": {"type": "string", "pattern": "^[A-Z0-9.-]{1,20}$"},
+          "shares": {"type": "integer", "minimum": 0},
+          "reported_weight": {"type": ["number", "null"], "minimum": 0, "maximum": 1},
+          "sector": {"type": "string", "minLength": 1, "maxLength": 100},
+          "factor_exposures": {"$ref": "#/$defs/factors"},
+          "cost_lots": {
+            "type": "array",
+            "maxItems": 200,
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["lot_id", "acquisition_date", "quantity", "unit_cost_hkd"],
+              "properties": {
+                "lot_id": {"type": "string", "minLength": 1, "maxLength": 100},
+                "acquisition_date": {"type": "string", "format": "date"},
+                "quantity": {"type": "integer", "exclusiveMinimum": 0},
+                "unit_cost_hkd": {"type": "number", "minimum": 0}
+              }
+            }
+          }
+        }
+      }
+    },
+    "benchmark": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["name", "weights"],
+      "properties": {
+        "name": {"type": "string", "minLength": 1, "maxLength": 100},
+        "weights": {
+          "type": "object",
+          "minProperties": 1,
+          "maxProperties": 500,
+          "additionalProperties": {"type": "number", "minimum": 0, "maximum": 1}
+        },
+        "sector_exposures": {
+          "type": "object",
+          "maxProperties": 100,
+          "additionalProperties": {"type": "number", "minimum": 0, "maximum": 1}
+        }
+      }
+    },
+    "reported_risk_metrics": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "expected_return": {"type": ["number", "null"]},
+        "volatility": {"type": ["number", "null"]},
+        "sharpe_ratio": {"type": ["number", "null"]},
+        "sortino_ratio": {"type": ["number", "null"]},
+        "max_drawdown_estimate": {"type": ["number", "null"]},
+        "tracking_error_vs_benchmark": {"type": ["number", "null"]},
+        "beta": {"type": ["number", "null"]},
+        "concentration_risk": {"type": ["number", "null"]}
+      }
+    }
+  },
+  "$defs": {
+    "factors": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "growth": {"type": ["number", "null"]},
+        "value": {"type": ["number", "null"]},
+        "momentum": {"type": ["number", "null"]},
+        "quality": {"type": ["number", "null"]},
+        "low_volatility": {"type": ["number", "null"]},
+        "size": {"type": ["number", "null"]}
+      }
+    }
+  }
+}
