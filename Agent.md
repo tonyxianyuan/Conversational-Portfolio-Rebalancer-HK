@@ -250,8 +250,8 @@ Required data by objective (in addition to prices):
 
 ## 5. Formatting and Stable-Ordering Conventions
 
-- **Percentages and weights:** JSON decimal fractions; `0.10` means 10%. Deltas are signed fractions, not percentage points.
-- **Currency:** HKD JSON numbers, rounded half-up only at serialization to configured decimals. Internal money uses Decimal arithmetic.
+- **Percentages and weights:** JSON decimal fractions; `0.10` means 10%. Deltas are signed fractions, not percentage points. Weights serialize half-even to `weight_decimals`; the §5.1 budget identity is verified against `numerical_tolerances.weight_sum`, so the direction of a rounding tie can never change a compliance verdict.
+- **Currency:** HKD JSON numbers, rounded half-up only at serialization to configured decimals. Internal money uses Decimal arithmetic. Amounts and weights deliberately use different modes: settlement rounds half-up, computed weights round half-even.
 - **Shares:** integer counts and whole board lots. BUY quantity must be a positive integer multiple of the asset `board_lot_size`; SELL may liquidate an odd-lot remainder while the whole-lot portion sells in board lots. `board_lot_size` is a required field per asset, so an absent value fails schema validation with `INPUT_ERROR` and is never defaulted to 1.
 - **Dates and times:** ISO 8601 dates and RFC 3339 UTC timestamps. Acquisition dates determine holding periods using calendar days.
 - **Metrics:** retain internal precision and serialize using round-half-even to configured decimals. Reject NaN and infinity.

@@ -45,8 +45,16 @@ def test_money_quantises_to_the_configured_places(
     assert round_money(Decimal(raw), decimals) == Decimal(expected)
 
 
-def test_weight_rounds_half_up_at_weight_precision() -> None:
+def test_weight_rounds_half_even_at_weight_precision() -> None:
     assert round_weight(Decimal("0.1234567"), 6) == Decimal("0.123457")
+
+
+def test_a_weight_tie_lands_on_the_even_digit() -> None:
+    assert round_weight(Decimal("0.0005"), 3) == Decimal("0.000")
+
+
+def test_a_money_tie_still_rounds_away_from_zero() -> None:
+    assert round_money(Decimal("0.0005"), 3) == Decimal("0.001")
 
 
 def test_negative_decimals_are_refused() -> None:
