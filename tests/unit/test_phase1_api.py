@@ -227,3 +227,34 @@ def test_output_validation_failure_is_reported_instead_of_raised(
     assert "required property" in response["errors"][0]["message"]
     assert exit_code == 0
     assert "Traceback" not in captured.err
+
+
+def test_structured_log_records_are_complete_and_value_free(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    exit_code = api.main([str(path) for path in _paths("valid_minimal")])
+    captured = capsys.readouterr()
+
+    records = [
+        json.loads(line) for line in captured.err.splitlines() if line.strip()
+    ]
+    assert exit_code == 0
+    assert records, "the CLI must emit at least one structured log record"
+
+    record = records[-1]
+    assert record["event"] == "validation_completed"
+    assert record["status"] == "DATA_INSUFFICIENT"
+    assert record["document_count"] == 4
+    assert record["error_count"] == 1
+    assert record["code"] == "PHASE1_PLACEHOLDER"
+    assert record["request_id"].startswith("req_")
+    assert isinstance(record["duration_ms"], float)
+    assert record["level"] == "INFO"
+    assert record["module"] == "api"
+    assert str(record["ts"]).endswith("Z")
+
+    for leaked in ("AAA", "BBB", "Technology", "Maximize the Sharpe", "10000"):
+        assert leaked not in captured.err
+
+    # stdout stays pure JSON: the log never shares that channel.
+    assert json.loads(captured.out)["status"] == "DATA_INSUFFICIENT"

@@ -2,11 +2,17 @@
 
 import argparse
 import json
+import logging
 import math
 import sys
+import time
 from collections.abc import Sequence
 from pathlib import Path
 
+from portfolio_rebalancer.logging_config import (
+    configure_logging,
+    new_request_id,
+)
 from portfolio_rebalancer.models import Diagnostic
 from portfolio_rebalancer.serialization import (
     ResponseValidationError,
@@ -17,6 +23,11 @@ from portfolio_rebalancer.serialization import (
     serialize_response,
 )
 from portfolio_rebalancer.validation import InputError, validate_inputs
+
+_LOGGER = logging.getLogger(__name__)
+
+# The contract fixes four input documents per call.
+INPUT_DOCUMENT_COUNT = 4
 
 # Upload guard, not a data-quality rule: it bounds how much memory one request
 # can consume before any parsing happens. Per-document shape and value limits
@@ -216,6 +227,45 @@ def _fallback_output(error: ResponseValidationError) -> tuple[str, int]:
         return _FIXED_FALLBACK_JSON, 2
 
 
+def _summarise(output: str) -> tuple[str, int, str | None]:
+    """Return status, error count, and first error code from a response body.
+
+    Logging reads its own response summary rather than the raw documents, which
+    is what keeps tickers, sector names, and objective text out of the logs.
+    """
+
+    payload = json.loads(output)
+    if not isinstance(payload, dict):
+        return "UNKNOWN", 0, None
+
+    status = payload.get("status")
+    errors = payload.get("errors")
+    error_count = len(errors) if isinstance(errors, list) else 0
+    code: str | None = None
+    if isinstance(errors, list) and errors:
+        first = errors[0]
+        if isinstance(first, dict) and isinstance(first.get("code"), str):
+            code = first["code"]
+    return (status if isinstance(status, str) else "UNKNOWN"), error_count, code
+
+
+def _log_completed(request_id: str, started: float, output: str) -> None:
+    """Emit the single per-call summary record."""
+
+    status, error_count, code = _summarise(output)
+    _LOGGER.info(
+        "validation_completed",
+        extra={
+            "request_id": request_id,
+            "status": status,
+            "duration_ms": round((time.perf_counter() - started) * 1000, 3),
+            "code": code,
+            "document_count": INPUT_DOCUMENT_COUNT,
+            "error_count": error_count,
+        },
+    )
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     """Run the local CLI and always write JSON to stdout.
 
@@ -224,6 +274,9 @@ def main(argv: Sequence[str] | None = None) -> int:
     document had to be used.
     """
 
+    configure_logging()
+    request_id = new_request_id()
+    started = time.perf_counter()
     args = _argument_parser().parse_args(argv)
     try:
         output = run_from_files(
@@ -234,8 +287,10 @@ def main(argv: Sequence[str] | None = None) -> int:
         )
     except ResponseValidationError as error:
         output, exit_code = _fallback_output(error)
+        _log_completed(request_id, started, output)
         sys.stdout.write(output)
         return exit_code
+    _log_completed(request_id, started, output)
     sys.stdout.write(output)
     return 0
 
