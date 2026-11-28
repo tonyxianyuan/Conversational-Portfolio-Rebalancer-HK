@@ -1,0 +1,74 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "calculation_config",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["annualization_factor", "risk_free_rate_annual", "sortino_mar_annual", "data_policy", "rounding", "numerical_tolerances", "optimization"],
+  "properties": {
+    "data_policy": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["max_input_timestamp_skew_seconds", "max_data_age_seconds", "allow_stale_data"],
+      "properties": {
+        "max_input_timestamp_skew_seconds": {"type": "integer", "minimum": 0},
+        "max_data_age_seconds": {"type": ["integer", "null"], "minimum": 0},
+        "allow_stale_data": {"type": "boolean"}
+      }
+    },
+    "annualization_factor": {"type": "integer", "exclusiveMinimum": 0},
+    "risk_free_rate_annual": {"type": "number"},
+    "sortino_mar_annual": {"type": "number"},
+    "rounding": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["default_share_increment", "money_decimals", "weight_decimals", "metric_decimals"],
+      "properties": {
+        "default_share_increment": {"type": "integer", "minimum": 1},
+        "money_decimals": {"type": "integer", "minimum": 0, "maximum": 6},
+        "weight_decimals": {"type": "integer", "minimum": 0, "maximum": 10},
+        "metric_decimals": {"type": "integer", "minimum": 0, "maximum": 10}
+      }
+    },
+    "numerical_tolerances": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["weight_sum", "constraint", "matrix_psd"],
+      "properties": {
+        "weight_sum": {"type": "number", "exclusiveMinimum": 0},
+        "constraint": {"type": "number", "exclusiveMinimum": 0},
+        "matrix_psd": {"type": "number", "exclusiveMinimum": 0}
+      }
+    },
+    "optimization": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["solver"],
+      "properties": {
+        "solver": {"type": "string", "enum": ["CLARABEL", "SCS", "OSQP", "HIGHS", "SCIPY"]},
+        "max_iterations": {"type": ["integer", "null"], "exclusiveMinimum": 0}
+      }
+    },
+    "transaction_costs": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["fixed_usd_per_trade", "bps_per_trade"],
+      "properties": {
+        "fixed_usd_per_trade": {"type": "number", "minimum": 0},
+        "bps_per_trade": {"type": "number", "minimum": 0}
+      }
+    },
+    "tax": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["jurisdiction", "short_term_rate", "long_term_rate", "long_term_holding_days", "wash_sale_window_days", "lot_relief_method"],
+      "properties": {
+        "jurisdiction": {"const": "US"},
+        "short_term_rate": {"type": "number", "minimum": 0, "maximum": 1},
+        "long_term_rate": {"type": "number", "minimum": 0, "maximum": 1},
+        "long_term_holding_days": {"type": "integer", "minimum": 1},
+        "wash_sale_window_days": {"type": "integer", "minimum": 0},
+        "lot_relief_method": {"const": "FIFO"}
+      }
+    }
+  }
+}

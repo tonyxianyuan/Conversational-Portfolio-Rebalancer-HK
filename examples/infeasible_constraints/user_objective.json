@@ -1,0 +1,7 @@
+{
+  "text": "Keep AAA at least 20% of the portfolio and also keep AAA at no more than 10% of the portfolio.",
+  "structured_constraints": [
+    {"id": "C1", "type": "MIN_POSITION_WEIGHT", "target": "AAA", "value": 0.20, "unit": "DECIMAL", "hard": true, "source_text": "at least 20% of the portfolio"},
+    {"id": "C2", "type": "MAX_POSITION_WEIGHT", "target": "AAA", "value": 0.10, "unit": "DECIMAL", "hard": true, "source_text": "no more than 10% of the portfolio"}
+  ]
+}

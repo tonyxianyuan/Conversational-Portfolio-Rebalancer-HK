@@ -1,0 +1,21 @@
+{
+  "schema_version": "1.0.0",
+  "as_of": "2026-11-27T21:00:00Z",
+  "base_currency": "USD",
+  "cash_usd": 10000.0,
+  "positions": [
+    {
+      "ticker": "AAA",
+      "shares": -5,
+      "sector": "Technology"
+    },
+    {
+      "ticker": "BBB",
+      "shares": 50
+    }
+  ],
+  "benchmark": {
+    "name": "SYNTHETIC_BALANCED_3",
+    "weights": {"AAA": 0.40, "BBB": 0.35, "CCC": 0.25}
+  }
+}

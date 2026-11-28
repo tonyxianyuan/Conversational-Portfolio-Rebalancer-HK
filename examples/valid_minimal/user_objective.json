@@ -1,0 +1,8 @@
+{
+  "text": "Maximize the Sharpe ratio while keeping Technology at or below 45% of the portfolio and AAA at or below 50%.",
+  "objective_type": "MAXIMIZE_SHARPE",
+  "structured_constraints": [
+    {"id": "C1", "type": "MAX_SECTOR_WEIGHT", "target": "Technology", "value": 0.45, "unit": "DECIMAL", "hard": true, "source_text": "keeping Technology at or below 45% of the portfolio"},
+    {"id": "C2", "type": "MAX_POSITION_WEIGHT", "target": "AAA", "value": 0.50, "unit": "DECIMAL", "hard": true, "source_text": "AAA at or below 50%"}
+  ]
+}

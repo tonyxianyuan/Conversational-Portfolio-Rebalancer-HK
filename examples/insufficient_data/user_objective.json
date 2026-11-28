@@ -1,0 +1,4 @@
+{
+  "text": "Minimize portfolio volatility.",
+  "objective_type": "MINIMIZE_VOLATILITY"
+}

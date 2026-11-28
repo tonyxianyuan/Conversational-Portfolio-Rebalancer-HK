@@ -1,0 +1,17 @@
+{
+  "schema_version": "1.0.0",
+  "as_of": "2026-11-27T21:00:00Z",
+  "assets": [
+    {"ticker": "AAA", "price_usd": 150.0, "beta": 1.10},
+    {"ticker": "BBB", "price_usd": 200.0, "beta": 0.80},
+    {"ticker": "CCC", "price_usd": 80.0, "beta": 1.00}
+  ],
+  "correlation_matrix_90d": {
+    "tickers": ["AAA", "BBB", "CCC"],
+    "values": [
+      [1.0, 0.25, 0.30],
+      [0.25, 1.0, 0.20],
+      [0.30, 0.20, 1.0]
+    ]
+  }
+}
