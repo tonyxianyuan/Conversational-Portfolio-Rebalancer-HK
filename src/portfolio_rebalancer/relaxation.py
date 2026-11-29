@@ -13,7 +13,7 @@ from collections.abc import Sequence
 from dataclasses import dataclass, replace
 from decimal import ROUND_CEILING, ROUND_FLOOR, Decimal
 
-from portfolio_rebalancer.constraints import ParsedConstraint
+from portfolio_rebalancer.constraints import ParsedConstraint, canonical_id_key
 from portfolio_rebalancer.feasibility import (
     FeasibilityContext,
     FeasibilityReport,
@@ -57,13 +57,6 @@ def _normalised_change(original: Decimal, proposed: Decimal) -> Decimal:
     return change / abs(original)
 
 
-def _id_key(identifier: str) -> tuple[int, int, str]:
-    """Order C10 after C9, which a plain string comparison gets wrong."""
-
-    suffix = identifier[1:]
-    return (0, int(suffix), "") if suffix.isdigit() else (1, 0, identifier)
-
-
 def select_best(
     relaxations: Sequence[Relaxation],
 ) -> Relaxation | None:
@@ -77,7 +70,7 @@ def select_best(
         return None
     return min(
         relaxations,
-        key=lambda item: (item.normalised_change, _id_key(item.constraint_id)),
+        key=lambda item: (item.normalised_change, canonical_id_key(item.constraint_id)),
     )
 
 
@@ -374,12 +367,12 @@ def propose(
                 for violation in report.violations
                 for identifier in violation.constraint_ids
             },
-            key=_id_key,
+            key=canonical_id_key,
         )
     )
     explanation = "; ".join(
-        f"{', '.join(violation.constraint_ids)} cannot hold together: "
-        f"{violation.message}"
+        f"{', '.join(sorted(violation.constraint_ids, key=canonical_id_key))} "
+        f"cannot hold together: {violation.message}"
         for violation in report.violations
     )
 
@@ -390,10 +383,10 @@ def propose(
         chosen: tuple[Relaxation, ...] = (best,)
         candidates = len(_candidates(constraints, report))
         basis = (
-            f"Each of the {candidates} candidate constraints was relaxed alone; "
+            "Single-constraint search: "
+            f"{candidates} tried, {len(singles)} cleared every violation; "
             f"{best.constraint_id} needed the smallest change relative to its own "
-            f"limit ({_short(best.normalised_change)}) of the {len(singles)} that "
-            "cleared every violation."
+            f"limit ({_short(best.normalised_change)})."
         )
     else:
         combination = find_best_combination(constraints, context)

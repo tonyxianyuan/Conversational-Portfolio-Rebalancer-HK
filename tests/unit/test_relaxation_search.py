@@ -84,8 +84,10 @@ def test_the_proposed_value_is_the_smallest_that_works() -> None:
 
 
 def test_an_exclusion_is_never_a_candidate() -> None:
+    # The exclusion targets a third name, and carries a value anyway, so the only
+    # thing keeping it out of the candidate set is its type.
     constraints = [
-        _constraint("C1", "EXCLUDE_TICKER", "0.00", "AAA"),
+        _constraint("C1", "EXCLUDE_TICKER", "0.00", "CCC"),
         _constraint("C2", "MIN_POSITION_WEIGHT", "0.20", "AAA"),
         _constraint("C3", "MAX_POSITION_WEIGHT", "0.10", "AAA"),
     ]
@@ -93,6 +95,18 @@ def test_an_exclusion_is_never_a_candidate() -> None:
     relaxations = find_single_relaxations(constraints, _context())
 
     assert {item.constraint_id for item in relaxations} == {"C2", "C3"}
+
+
+def test_an_exclusion_against_a_floor_is_an_input_error_not_a_relaxation() -> None:
+    # An excluded ticker is pinned to [0, 0] in the box, so the search sees no
+    # violation to relieve: §4.0 rule 1 refuses the request as self-contradictory
+    # before feasibility, and nothing here would propose weakening either side.
+    constraints = [
+        _constraint("C1", "EXCLUDE_TICKER", "0.00", "AAA"),
+        _constraint("C2", "MIN_POSITION_WEIGHT", "0.20", "AAA"),
+    ]
+
+    assert find_single_relaxations(constraints, _context()) == ()
 
 
 def test_a_constraint_that_does_not_block_the_request_is_not_proposed() -> None:

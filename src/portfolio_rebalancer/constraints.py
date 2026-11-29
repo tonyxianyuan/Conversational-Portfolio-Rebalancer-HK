@@ -259,6 +259,18 @@ class ParsedObjective:
     constraints: tuple[ParsedConstraint, ...]
 
 
+def canonical_id_key(identifier: str) -> tuple[int, int, str]:
+    """Order constraint IDs canonically: ``C9`` before ``C10``.
+
+    A plain string comparison puts ``C10`` first, which would make reporting order
+    depend on how many constraints the caller happened to state. IDs that are not
+    ``C`` followed by digits sort after the canonical ones, by their text.
+    """
+
+    suffix = identifier[1:]
+    return (0, int(suffix), "") if suffix.isdigit() else (1, 0, identifier)
+
+
 @dataclass(frozen=True)
 class _Template:
     """One grammar row: the full-clause pattern and how to read its groups."""

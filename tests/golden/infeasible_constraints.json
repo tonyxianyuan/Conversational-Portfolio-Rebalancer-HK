@@ -29,7 +29,7 @@
         "expected_impact": "C1 may then move from 0.2 to 0.1."
       }
     ],
-    "minimum_relaxation_basis": "Each of the 2 candidate constraints was relaxed alone; C1 needed the smallest change relative to its own limit (0.5000) of the 2 that cleared every violation.",
+    "minimum_relaxation_basis": "Single-constraint search: 2 tried, 2 cleared every violation; C1 needed the smallest change relative to its own limit (0.5000).",
     "requires_user_approval": true
   },
   "errors": [

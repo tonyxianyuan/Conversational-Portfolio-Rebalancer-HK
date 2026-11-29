@@ -23,7 +23,7 @@ from dataclasses import dataclass, field
 from decimal import Decimal
 
 from portfolio_rebalancer.codes import ErrorCode
-from portfolio_rebalancer.constraints import ParsedConstraint
+from portfolio_rebalancer.constraints import ParsedConstraint, canonical_id_key
 from portfolio_rebalancer.models import (
     ConstraintUnit,
     Diagnostic,
@@ -34,6 +34,12 @@ from portfolio_rebalancer.money import to_decimal
 from portfolio_rebalancer.normalization import NormalizedPortfolio
 from portfolio_rebalancer.numerical import CovarianceResult
 from portfolio_rebalancer.validation import ValidatedInputs
+
+
+def _cited(identifiers: Sequence[str]) -> str:
+    """Render cited IDs in canonical order, so ``C1, C2`` never reads ``C2, C1``."""
+
+    return ", ".join(sorted(identifiers, key=canonical_id_key))
 
 
 @dataclass(frozen=True)
@@ -76,7 +82,7 @@ class FeasibilityReport:
                     code=ErrorCode.CONSTRAINTS_INFEASIBLE,
                     message=(
                         "user_objective: constraints "
-                        f"{', '.join(violation.constraint_ids)} cannot all hold: "
+                        f"{_cited(violation.constraint_ids)} cannot all hold: "
                         f"{violation.message}"
                     ),
                     field_path="structured_constraints",
@@ -334,10 +340,13 @@ def check_position_bounds(
     Three shapes are decidable: a floor above the cap for the same ticker, a
     floor above the whole portfolio, and a negative cap, which no weight can
     satisfy because weights are non-negative.
+
+    Excluded tickers arrive pinned to ``[0, 0]``, so a floor stated on one cannot
+    appear here as a violation: that conflict is `INPUT_ERROR` and
+    :func:`exclusion_conflicts` decides it before the feasibility stage.
     """
 
-    floors = _values_by_target(constraints, "MIN_POSITION_WEIGHT", tightest="max")
-    caps = _values_by_target(constraints, "MAX_POSITION_WEIGHT", tightest="min")
+    floors, caps = _position_bounds(constraints)
     violations: list[Violation] = []
 
     for ticker in sorted(set(floors) & set(caps)):
@@ -402,10 +411,7 @@ def exclusion_conflicts(
     from, since the same conflict arrives through either channel.
     """
 
-    excluded: dict[str, str] = {}
-    for item in constraints:
-        if item.type == "EXCLUDE_TICKER" and item.target is not None:
-            excluded.setdefault(item.target, item.id)
+    excluded: dict[str, str] = _exclusions(constraints)
     if not excluded:
         return ()
 
@@ -466,17 +472,17 @@ def check_sector_bounds(
     A sector's weight is the sum of its members' weights, so a sector floor above
     the total of its members' caps can never be met, and a sector cap below the
     total of their floors is already exceeded. Both are exact, not estimates.
+
+    Exclusions reach these sums as pinned zero positions, so a sector whose
+    members are mostly excluded has a correspondingly smaller reachable weight —
+    which is how a floor that the exclusion has already made unreachable is
+    proven, without inventing a second rule for sectors.
     """
 
     tolerance = context.tolerance
     floors = _values_by_target(constraints, "MIN_SECTOR_WEIGHT", tightest="max")
     caps = _values_by_target(constraints, "MAX_SECTOR_WEIGHT", tightest="min")
-    position_floors = _values_by_target(
-        constraints, "MIN_POSITION_WEIGHT", tightest="max"
-    )
-    position_caps = _values_by_target(
-        constraints, "MAX_POSITION_WEIGHT", tightest="min"
-    )
+    position_floors, position_caps = _position_bounds(constraints)
     cash_floor = _scalar(constraints, "MIN_CASH_WEIGHT", tightest="max")
 
     violations: list[Violation] = []
@@ -531,22 +537,17 @@ def check_sector_bounds(
     for sector, (cap, cap_id) in sorted(caps.items()):
         members = context.members(sector)
         assert members, f"sector {sector!r} has no universe member"
-        committed = sum(
-            (
-                position_floors[ticker][0]
-                for ticker in members
-                if ticker in position_floors
-            ),
-            Decimal(0),
-        )
+        # A pinned zero (an excluded member) cannot be cited as a holding the
+        # cap has to accommodate, so only positive floors contribute here.
+        committed_floors = [
+            position_floors[ticker]
+            for ticker in members
+            if ticker in position_floors and position_floors[ticker][0] > 0
+        ]
+        committed = sum((value for value, _ in committed_floors), Decimal(0))
         if committed > cap + tolerance:
             cited = tuple(
-                [cap_id]
-                + [
-                    position_floors[ticker][1]
-                    for ticker in members
-                    if ticker in position_floors
-                ]
+                [cap_id] + [identifier for _, identifier in committed_floors]
             )
             violations.append(
                 Violation(
@@ -674,24 +675,55 @@ def check_top5_bounds(
 # ---------------------------------------------------------------------------
 
 
+def _exclusions(constraints: Sequence[ParsedConstraint]) -> dict[str, str]:
+    """Return each excluded ticker and the ID of the constraint excluding it."""
+
+    excluded: dict[str, str] = {}
+    for item in constraints:
+        if item.type == "EXCLUDE_TICKER" and item.target is not None:
+            excluded.setdefault(item.target, item.id)
+    return excluded
+
+
+def _position_bounds(
+    constraints: Sequence[ParsedConstraint],
+) -> tuple[dict[str, tuple[Decimal, str]], dict[str, tuple[Decimal, str]]]:
+    """Return the binding position floor and cap per ticker, exclusions included.
+
+    An excluded ticker's only admissible weight is zero, so it enters the box as
+    the degenerate ``[0, 0]`` rather than as a name with no bounds at all. Every
+    data-dependent check then treats it like any other pinned position: a sector
+    cannot reach a floor through a name it may not hold, a beta or factor extreme
+    cannot borrow exposure from one, tracking distance counts the benchmark leg it
+    cannot match, and a held exclusion becomes a forced sale.
+
+    The contradiction between an exclusion and a floor on the same ticker is
+    deliberately *not* reported here. It follows from the constraint set alone,
+    before any market data is consulted, so it is `INPUT_ERROR` (§4.0 rule 1) and
+    belongs to :func:`exclusion_conflicts`, which the pipeline runs first.
+    Projecting the box instead of raising there keeps the checks that need data
+    free of a degenerate box.
+    """
+
+    floors = _values_by_target(constraints, "MIN_POSITION_WEIGHT", tightest="max")
+    caps = _values_by_target(constraints, "MAX_POSITION_WEIGHT", tightest="min")
+    zero = Decimal(0)
+    for ticker, exclusion_id in _exclusions(constraints).items():
+        floors[ticker] = (zero, exclusion_id)
+        caps[ticker] = (zero, exclusion_id)
+    return floors, caps
+
+
 def _box(
     constraints: Sequence[ParsedConstraint],
 ) -> tuple[dict[str, Decimal], dict[str, Decimal]]:
     """Return the binding position floor and cap per ticker."""
 
-    floors = {
-        ticker: value
-        for ticker, (value, _) in _values_by_target(
-            constraints, "MIN_POSITION_WEIGHT", tightest="max"
-        ).items()
-    }
-    caps = {
-        ticker: value
-        for ticker, (value, _) in _values_by_target(
-            constraints, "MAX_POSITION_WEIGHT", tightest="min"
-        ).items()
-    }
-    return floors, caps
+    floors, caps = _position_bounds(constraints)
+    return (
+        {ticker: value for ticker, (value, _) in floors.items()},
+        {ticker: value for ticker, (value, _) in caps.items()},
+    )
 
 
 def _extreme_exposure(
