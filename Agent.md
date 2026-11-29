@@ -75,9 +75,103 @@ Required: annualization, risk-free rate, Sortino minimum acceptable return, roun
 
 ### 3.5 Objective Interpretation
 
-The initial parser supports only the objectives and constraint types enumerated above. Imperative phrases such as "keep Technology at or below 25%" create hard constraints; phrases explicitly marked as preferences, such as "prefer no more than 10% in ABC", are rejected with `INPUT_ERROR` because V1 has no soft constraints. Percentages in text are converted to decimal fractions with the source text preserved. Requests such as "reduce risk a little" lack an objective or measurable limit and therefore return `INPUT_ERROR` rather than an inferred target. If both text and structured constraints are present, both are validated and their canonical forms must agree.
+The parser implements a **closed grammar**: the only text it accepts is the finite set of patterns in the tables below. A clause that matches no pattern returns `INPUT_ERROR`; the parser never guesses, infers, or approximates an unstated number. The grammar is English-only and matching is case-insensitive, with targets canonicalised as defined below. V1 supports hard constraints only: wording that expresses a preference rather than a measurable limit returns `INPUT_ERROR` and is never traded off. The `hard` field is retained for forward compatibility but must be `true`; `hard: false` is rejected with `INPUT_ERROR` and error code `SOFT_CONSTRAINT_UNSUPPORTED`.
 
-V1 supports hard constraints only. The `hard` field is retained for forward compatibility but must be `true`; `hard: false` is rejected with `INPUT_ERROR` and error code `SOFT_CONSTRAINT_UNSUPPORTED`. Priority and soft-constraint trade-off language is not part of V1 and requires a scope change to reintroduce.
+#### Clause segmentation
+
+`text` is segmented into clauses on full stops, semicolons, commas, and the connectors `while` and `and`. Two constructs are recognised atomically **before** segmentation and are never split: the range construct `between <pct> and <pct>`, and thousands separators inside an `<hkd>` amount. Every clause must match exactly one objective pattern or one constraint pattern (a range clause yields two constraints from one pattern). A clause that matches none — including pleasantries, prose, and non-English text — returns `INPUT_ERROR`.
+
+#### Lexical forms
+
+| Form | Accepted spelling | Canonical value |
+|---|---|---|
+| `<pct>` | an integer or decimal literal immediately followed by `%`, or by the word `percent` | the literal divided by 100 (unit `DECIMAL`) |
+| `<num>` | a signed integer or decimal literal, no `%` | the literal as-is (unit `DECIMAL`) |
+| `<hkd>` | `HKD` or `HK$` followed by an integer or decimal literal with optional `,` thousands separators | the literal as-is (unit `HKD`) |
+| `<n>` | an unsigned integer literal | the literal as-is (unit `COUNT`) |
+
+Rules: a bare `$` is ambiguous and returns `INPUT_ERROR`; written-out numbers are unsupported except the fixed alias `top five`; negative `<pct>` and `<hkd>` literals are rejected, while `<num>` may be negative; percentages are not range-checked at parse time (feasibility judges them). British and American spellings are equivalent (`minimise`/`minimize`, `maximise`/`maximize`, `realised`/`realized`).
+
+#### Direction keywords
+
+All bounds are **inclusive**; the wording does not change inclusivity, and the boundary case is judged with the tolerances in §3.4.
+
+- `<max>` = `at most` | `no more than` | `not more than` | `at or below` | `below` | `under` | `up to` | `less than` — or the verb forms `cap <target> at`, `limit <target> to`.
+- `<min>` = `at least` | `no less than` | `not less than` | `at or above` | `above` | `minimum of` | `more than`.
+
+A range phrase `between <pct-a> and <pct-b>` on one target yields the pair `<min> = <pct-a>`, `<max> = <pct-b>`; it is malformed and returns `INPUT_ERROR` unless `<pct-a> < <pct-b>`.
+
+#### Unit discipline
+
+The unit marker is mandatory and type-specific: weight, return, volatility, tracking-error, turnover, cash, and top-5 constraints require `<pct>`; beta and factor-exposure constraints require `<num>`; `MAX_TRADES` requires `<n> trades`; `MAX_REALIZED_GAIN_HKD` requires `<hkd>`. A clause whose number carries the wrong or a missing marker (for example `keep AAA below 0.5` or `beta below 120%`) returns `INPUT_ERROR`.
+
+#### Target resolution
+
+A constraint subject is resolved in this order:
+
+1. If the clause names the subject with the word `sector` (for example `Technology sector`), the target is a sector.
+2. Otherwise the subject token is compared, case-insensitively, against the sector names supplied by `market_data.assets[].sector`, and, upper-cased, against the ticker pattern `^[A-Z0-9.-]{1,20}$`. Exactly one match wins.
+3. If both match (a sector name that is also ticker-shaped), or neither matches, the clause returns `INPUT_ERROR`.
+
+Ticker targets are not required to exist in the universe at parse time (an exclusion may name an unheld ticker); membership is checked in normalization and feasibility. A `<factor>` target is one of the six factor names (`growth`, `value`, `momentum`, `quality`, `low_volatility`, `size`), matched case-insensitively with spaces and underscores interchangeable (`low volatility` → `low_volatility`), and is recognised only inside the factor-exposure template, so the bare words `growth` or `value` never parse as factors.
+
+#### Constraint phrase table
+
+Templates use `[...]` for optional words. `<bound>` is `<min>` or `<max>` per the type's direction.
+
+| Canonical type | Template | Target | Unit | Canonical example → parsed value |
+|---|---|---|---|---|
+| `MIN_POSITION_WEIGHT` | `[keep\|hold\|maintain] <ticker> [at] <min> <pct> [of the portfolio]` | ticker | DECIMAL | `hold AAA at least 20% of the portfolio` → `AAA`, `0.20` |
+| `MAX_POSITION_WEIGHT` | `[keep] <ticker> [at] <max> <pct> [of the portfolio]` | ticker | DECIMAL | `AAA at or below 50%` → `AAA`, `0.50` |
+| `MIN_SECTOR_WEIGHT` | `<sector> [sector] [at] <min> <pct> [of the portfolio]` | sector | DECIMAL | `Technology at least 10%` → `Technology`, `0.10` |
+| `MAX_SECTOR_WEIGHT` | `[keep] <sector> [sector] [at] <max> <pct> [of the portfolio]` | sector | DECIMAL | `keep Technology at or below 45% of the portfolio` → `Technology`, `0.45` |
+| `MAX_SECTOR_ACTIVE_WEIGHT` | `<sector> active weight <max> <pct>` | sector | DECIMAL | `Financials active weight at most 5%` → `Financials`, `0.05` |
+| `MIN_EXPECTED_RETURN` | `expected return [of] <min> <pct>` | — | DECIMAL | `expected return of at least 8%` → `0.08` |
+| `MAX_VOLATILITY` | `[portfolio] volatility <max> <pct>` | — | DECIMAL | `volatility below 15%` → `0.15` |
+| `MIN_BETA` | `[portfolio] beta <min> <num>` | — | DECIMAL | `beta at least 0.8` → `0.8` |
+| `MAX_BETA` | `[portfolio] beta <max> <num>` | — | DECIMAL | `beta no more than 1.2` → `1.2` |
+| `MAX_TRACKING_ERROR` | `tracking error <max> <pct>` | — | DECIMAL | `tracking error at most 3%` → `0.03` |
+| `MAX_TURNOVER` | `turnover <max> <pct>` | — | DECIMAL | `turnover under 20%` → `0.20` |
+| `MAX_TRADES` | `<max> <n> trades` | — | COUNT | `no more than 10 trades` → `10` |
+| `MIN_CASH_WEIGHT` | `[keep\|hold] <min> <pct> in cash` or `cash <min> <pct>` | — | DECIMAL | `keep at least 5% in cash` → `0.05` |
+| `MAX_CASH_WEIGHT` | `cash <max> <pct>` or `[keep] <max> <pct> in cash` | — | DECIMAL | `cash at most 30%` → `0.30` |
+| `MAX_TOP5_WEIGHT` | `top 5 [positions] <max> <pct> [in total]` (`top 5`, `top-5`, `top five`) | — | DECIMAL | `top 5 at most 60% in total` → `0.60` |
+| `MIN_FACTOR_EXPOSURE` | `<factor> [factor] exposure <min> <num>` | factor | DECIMAL | `quality factor exposure at least 0.3` → `quality`, `0.3` |
+| `MAX_FACTOR_EXPOSURE` | `<factor> [factor] exposure <max> <num>` | factor | DECIMAL | `momentum exposure at most 0.6` → `momentum`, `0.6` |
+| `MAX_REALIZED_GAIN_HKD` | `[realized\|realised] gains <max> <hkd>` | — | HKD | `realized gains at most HKD 500,000` → `500000` |
+| `EXCLUDE_TICKER` | `exclude <ticker>` or `do not [buy\|hold\|trade] <ticker>` | ticker | — | `exclude 0700.HK` → `0700.HK` |
+
+#### Objective phrase table
+
+| Canonical objective | Template |
+|---|---|
+| `MINIMIZE_VOLATILITY` | `minimize\|minimise [portfolio] volatility` |
+| `MAXIMIZE_SHARPE` | `maximize\|maximise [the] Sharpe [ratio]` |
+| `MINIMIZE_TRACKING_ERROR` | `minimize\|minimise tracking error` |
+| `TARGET_RETURN` | `target [an annual\|a] return of <pct>` — yields the objective **plus** a `MIN_EXPECTED_RETURN` constraint at `<pct>/100`; a target phrase without `<pct>` returns `INPUT_ERROR` |
+| `MINIMIZE_TURNOVER` | `minimize\|minimise turnover` |
+
+A text may carry an objective alone, constraints alone, or both. A text with neither matches no clause pattern and returns `INPUT_ERROR`.
+
+#### Unsupported and ambiguous wording
+
+The following always return `INPUT_ERROR`, never an inferred value:
+
+| Wording | Reason |
+|---|---|
+| `prefer`, `ideally`, `if possible`, `try to` | preference, not a hard constraint |
+| `a little`, `somewhat`, `roughly`, `about`, `reasonable` | no measurable limit |
+| `risk` without the word `volatility` (for example `reduce risk a little`) | ambiguous quantity |
+| `Sharpe above 1.2` and other Sharpe-bound phrasing | no such constraint type exists |
+| `$500,000` without the `HK` marker | ambiguous currency |
+| a subject that is both a supplied sector name and ticker-shaped | ambiguous target |
+| `between 20% and 10%` | malformed range |
+| `no more than 10.5 trades` | non-integral count |
+| non-English text | grammar is English-only |
+
+#### Canonical form, duplicates, and agreement
+
+Every parsed clause is reduced to the canonical form `(type, target, value, unit)` with the target canonicalised (ticker upper-cased, sector in the supplied spelling, factor in snake_case) and `<pct>` already divided by 100; the matched substring is preserved as `source_text`. Identical canonical constraints from one text are merged; constraints sharing `(type, target)` with different values are all kept in source order and judged in feasibility. If both text and structured constraints are present, the two sets are compared as canonical forms, ignoring `id` and `source_text`; structured values override conflicting parser output only when the caller explicitly confirms that they represent the same statement, and any other disagreement returns `INPUT_ERROR`.
 
 ### 3.6 Timestamp and Freshness Semantics
 
