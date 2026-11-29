@@ -433,7 +433,20 @@ def _optional_covariance(
     validated: ValidatedInputs,
     tickers: Sequence[str],
 ) -> tuple[CovarianceResult | None, Diagnostic | None] | PipelineFailure:
-    """Build the covariance when every asset has a volatility, else warn."""
+    """Validate the matrix, then build the covariance if volatilities allow.
+
+    Structure comes first: a malformed matrix is a defect whether or not the
+    volatilities happen to be present, and reporting "missing volatility" for a
+    matrix that is also asymmetric would hide the worse problem.
+    """
+
+    tolerances = validated.calculation_config.numerical_tolerances
+    array = validate_correlation(
+        validated.market_data.correlation_matrix_90d,
+        tolerances,
+    )
+    if isinstance(array, PipelineFailure):
+        return array
 
     assets = validated.market_data.assets
     if any(asset.volatility_annual is None for asset in assets):
@@ -446,13 +459,6 @@ def _optional_covariance(
             field_path="assets",
         )
 
-    tolerances = validated.calculation_config.numerical_tolerances
-    array = validate_correlation(
-        validated.market_data.correlation_matrix_90d,
-        tolerances,
-    )
-    if isinstance(array, PipelineFailure):
-        return array
     psd_report = check_psd(array, float(tolerances.matrix_psd))
     if isinstance(psd_report, PipelineFailure):
         return psd_report

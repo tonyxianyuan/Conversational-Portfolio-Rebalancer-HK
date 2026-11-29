@@ -15,10 +15,12 @@ import pytest
 from portfolio_rebalancer.models import PipelineFailure
 from portfolio_rebalancer.normalization import (
     NormalizedPortfolio,
+    NormalizedState,
     Universe,
     build_portfolio,
     build_universe,
     check_freshness,
+    normalize,
     reconcile_reported_weights,
 )
 from portfolio_rebalancer.validation import ValidatedInputs, validate_inputs
@@ -279,3 +281,37 @@ def test_every_universe_asset_is_classified_even_when_not_held() -> None:
     assert universe.tickers == ("AAA", "BBB", "CCC")
     assert len(universe.sector_by_ticker) == 3
     assert universe.sector_by_ticker["CCC"] == "Financials"
+
+
+def normalized(portfolio_state: dict[str, Any] | None = None,
+              market_data: dict[str, Any] | None = None) -> object:
+    return normalize(
+        validated(portfolio_state, market_data),
+        now=datetime(2026, 11, 27, 21, 0, tzinfo=UTC),
+    )
+
+
+def test_a_malformed_matrix_is_reported_even_when_volatility_is_missing() -> None:
+    market = document("market_data.json")
+    for asset_document in market["assets"]:
+        asset_document["volatility_annual"] = None
+    market["correlation_matrix_90d"]["values"][0][1] = 0.9
+
+    failure = as_failure(normalized(market_data=market))
+
+    assert failure.status == "NUMERICAL_ERROR"
+    assert [error.code for error in failure.diagnostics] == [
+        "INVALID_CORRELATION_MATRIX"
+    ]
+
+
+def test_missing_volatility_alone_still_only_warns() -> None:
+    market = document("market_data.json")
+    for asset_document in market["assets"]:
+        asset_document["volatility_annual"] = None
+
+    state = normalized(market_data=market)
+
+    assert isinstance(state, NormalizedState), state
+    assert state.covariance is None
+    assert [warning.code for warning in state.warnings] == ["MISSING_VOLATILITY"]
