@@ -27,6 +27,7 @@ from portfolio_rebalancer.constraints import ParsedConstraint
 from portfolio_rebalancer.models import Diagnostic
 from portfolio_rebalancer.money import to_decimal
 from portfolio_rebalancer.normalization import NormalizedPortfolio
+from portfolio_rebalancer.numerical import CovarianceResult
 from portfolio_rebalancer.validation import ValidatedInputs
 
 
@@ -67,6 +68,9 @@ class FeasibilityContext:
     tolerance: Decimal
     sectors: Mapping[str, str] = field(default_factory=dict)
     benchmark_weights: Mapping[str, Decimal] | None = None
+    covariance: CovarianceResult | None = None
+    betas: Mapping[str, Decimal] = field(default_factory=dict)
+    factor_scores: Mapping[str, Mapping[str, float]] = field(default_factory=dict)
 
     def weight(self, ticker: str) -> Decimal:
         return self.weights.get(ticker, Decimal(0))
@@ -80,6 +84,8 @@ class FeasibilityContext:
 def build_context(
     portfolio: NormalizedPortfolio,
     validated: ValidatedInputs,
+    *,
+    covariance: CovarianceResult | None = None,
 ) -> FeasibilityContext:
     """Project the normalized portfolio onto the universe for the checks."""
 
@@ -94,6 +100,20 @@ def build_context(
         ),
         sectors=universe.sector_by_ticker,
         benchmark_weights=universe.benchmark_weights,
+        covariance=covariance,
+        betas={
+            asset.ticker: to_decimal(asset.beta)
+            for asset in validated.market_data.assets
+        },
+        factor_scores={
+            asset.ticker: {
+                name: value
+                for name, value in asset.factor_exposures.model_dump().items()
+                if value is not None
+            }
+            for asset in validated.market_data.assets
+            if asset.factor_exposures is not None
+        },
     )
 
 
@@ -218,6 +238,7 @@ def assess_feasibility(
     """Run every analytic check and collect what was proven or is unknown."""
 
     sectors = check_sector_bounds(constraints, context)
+    risk = check_risk_bounds(constraints, context)
     violations = [
         *check_budget_identity(
             constraints,
@@ -228,10 +249,11 @@ def assess_feasibility(
         *sectors.violations,
         *check_cash_bounds(constraints, tolerance=context.tolerance),
         *check_top5_bounds(constraints, context),
+        *risk.violations,
     ]
     return FeasibilityReport(
         violations=tuple(violations),
-        unknowns=sectors.unknowns,
+        unknowns=(*sectors.unknowns, *risk.unknowns),
     )
 
 
@@ -539,3 +561,389 @@ def check_top5_bounds(
             ),
         )
     return ()
+
+# ---------------------------------------------------------------------------
+# Risk and exposure constraints, which need the covariance and the asset data
+# ---------------------------------------------------------------------------
+
+
+def _box(
+    constraints: Sequence[ParsedConstraint],
+) -> tuple[dict[str, Decimal], dict[str, Decimal]]:
+    """Return the binding position floor and cap per ticker."""
+
+    floors = {
+        ticker: value
+        for ticker, (value, _) in _values_by_target(
+            constraints, "MIN_POSITION_WEIGHT", tightest="max"
+        ).items()
+    }
+    caps = {
+        ticker: value
+        for ticker, (value, _) in _values_by_target(
+            constraints, "MAX_POSITION_WEIGHT", tightest="min"
+        ).items()
+    }
+    return floors, caps
+
+
+def _extreme_exposure(
+    *,
+    scores: Mapping[str, Decimal],
+    floors: Mapping[str, Decimal],
+    caps: Mapping[str, Decimal],
+    cash_floor: Decimal,
+    cash_cap: Decimal,
+    maximise: bool,
+) -> Decimal:
+    """Return the extreme achievable ``sum(weight * score)`` over the whole budget.
+
+    Cash is modelled as an item with score zero rather than as "whatever is
+    left": for a minimum it competes with every positive score, and for a maximum
+    it beats every negative one. Leaving it out would let the function claim a
+    minimum obtainable exposure that is not obtainable. A linear objective over
+    box constraints with one total is solved exactly by filling the best items
+    first, so the result is attainable and no portfolio beats it.
+    """
+
+    items: list[tuple[str | None, Decimal]] = [
+        (ticker, score) for ticker, score in scores.items()
+    ]
+    items.append((None, Decimal(0)))
+    items.sort(key=lambda item: item[1], reverse=maximise)
+
+    total = Decimal(0)
+    remaining = Decimal(1)
+    for name, score in items:
+        floor = cash_floor if name is None else floors.get(name, Decimal(0))
+        total += floor * score
+        remaining -= floor
+    if remaining <= 0:
+        return total
+
+    for name, score in items:
+        if remaining <= 0:
+            break
+        floor = cash_floor if name is None else floors.get(name, Decimal(0))
+        cap = cash_cap if name is None else caps.get(name, Decimal(1))
+        room = cap - floor
+        if room <= 0:
+            continue
+        take = min(room, remaining)
+        total += take * score
+        remaining -= take
+    return total
+
+
+def _cash_bounds(constraints: Sequence[ParsedConstraint]) -> tuple[Decimal, Decimal]:
+    """Return the cash floor and cap, defaulting to the unit interval."""
+
+    floor = _scalar(constraints, "MIN_CASH_WEIGHT", tightest="max")
+    cap = _scalar(constraints, "MAX_CASH_WEIGHT", tightest="min")
+    return (
+        floor[0] if floor is not None else Decimal(0),
+        cap[0] if cap is not None else Decimal(1),
+    )
+
+
+def _missing_covariance() -> Diagnostic:
+    return Diagnostic(
+        code=ErrorCode.MISSING_VOLATILITY,
+        message=(
+            "user_objective: a risk limit cannot be evaluated because no "
+            "covariance matrix was built; annual volatility is missing for at "
+            "least one asset"
+        ),
+        field_path="assets",
+    )
+
+
+def _risk_floor(
+    minimum_eigenvalue: float,
+    distance: Decimal,
+    size: int,
+) -> Decimal:
+    """Return ``sqrt(lambda_min) * distance / sqrt(n)`` as a proven sigma floor.
+
+    For any weight vector ``d`` with ``w'Σw >= lambda_min * |d|^2`` and
+    ``|d| >= distance / sqrt(n)``, the standard deviation is at least this value.
+    """
+
+    scale = (minimum_eigenvalue**0.5) if minimum_eigenvalue > 0 else 0.0
+    return Decimal(str(scale * float(distance) / (size**0.5)))
+
+
+def _tracking_distance(
+    covariance: CovarianceResult,
+    context: FeasibilityContext,
+    floors: Mapping[str, Decimal],
+    caps: Mapping[str, Decimal],
+) -> Decimal:
+    """Return the L1 distance from the box to the benchmark weights."""
+
+    assert context.benchmark_weights is not None
+    distance = Decimal(0)
+    for ticker in covariance.tickers:
+        benchmark = context.benchmark_weights.get(ticker, Decimal(0))
+        floor = floors.get(ticker, Decimal(0))
+        cap = caps.get(ticker, Decimal(1))
+        distance += max(Decimal(0), floor - benchmark, benchmark - cap)
+    return distance
+
+
+def _factor_vector(
+    context: FeasibilityContext,
+    factor: str,
+) -> dict[str, Decimal] | None:
+    """Return the factor score per universe ticker, or ``None`` if any is absent."""
+
+    scores: dict[str, Decimal] = {}
+    for ticker in context.tickers:
+        values = context.factor_scores.get(ticker)
+        if values is None or factor not in values:
+            return None
+        scores[ticker] = to_decimal(values[factor])
+    return scores
+
+
+def check_risk_bounds(
+    constraints: Sequence[ParsedConstraint],
+    context: FeasibilityContext,
+) -> _Outcome:
+    """Prove a volatility, tracking-error, beta, or turnover limit impossible.
+
+    Every bound here is a proven floor or ceiling on what the box permits, so a
+    failure is decidable without an optimizer. Risk limits without a covariance
+    matrix are unknown rather than infeasible: the data is absent, not
+    contradictory, and the contract maps those two cases to different statuses.
+    """
+
+    tolerance = context.tolerance
+    cash_floor, cash_cap = _cash_bounds(constraints)
+    floors, caps = _box(constraints)
+    violations: list[Violation] = []
+    unknowns: list[Diagnostic] = []
+
+    volatility = _scalar(constraints, "MAX_VOLATILITY", tightest="min")
+    tracking = _scalar(constraints, "MAX_TRACKING_ERROR", tightest="min")
+
+    if volatility is not None or tracking is not None:
+        if context.covariance is None:
+            unknowns.append(_missing_covariance())
+        else:
+            covariance = context.covariance
+            eigenvalue = covariance.report.min_eigenvalue
+            size = len(covariance.tickers)
+
+            if volatility is not None:
+                invested = max(Decimal(0), 1 - cash_floor)
+                floor_sigma = _risk_floor(eigenvalue, invested, size)
+                if volatility[0] < floor_sigma - tolerance:
+                    violations.append(
+                        Violation(
+                            constraint_ids=(volatility[1],),
+                            message=(
+                                f"maximum volatility {volatility[0]} is below the "
+                                f"{floor_sigma} any portfolio over these assets "
+                                "must carry"
+                            ),
+                        )
+                    )
+
+            if tracking is not None:
+                if context.benchmark_weights is None:
+                    unknowns.append(
+                        Diagnostic(
+                            code=ErrorCode.MISSING_BENCHMARK,
+                            message=(
+                                "user_objective: a tracking-error limit cannot be "
+                                "evaluated without "
+                                "portfolio_state.benchmark.weights"
+                            ),
+                            field_path="benchmark.weights",
+                        )
+                    )
+                else:
+                    distance = _tracking_distance(covariance, context, floors, caps)
+                    floor_sigma = _risk_floor(eigenvalue, distance, size)
+                    if tracking[0] < floor_sigma - tolerance:
+                        violations.append(
+                            Violation(
+                                constraint_ids=(tracking[1],),
+                                message=(
+                                    f"maximum tracking error {tracking[0]} is "
+                                    f"below the {floor_sigma} the constraints "
+                                    "already force away from the benchmark"
+                                ),
+                            )
+                        )
+
+    min_beta = _scalar(constraints, "MIN_BETA", tightest="max")
+    if min_beta is not None:
+        highest = _extreme_exposure(
+            scores=context.betas,
+            floors=floors,
+            caps=caps,
+            cash_floor=cash_floor,
+            cash_cap=cash_cap,
+            maximise=True,
+        )
+        if highest < min_beta[0] - tolerance:
+            violations.append(
+                Violation(
+                    constraint_ids=(min_beta[1],),
+                    message=(
+                        f"minimum beta {min_beta[0]} is above the highest beta "
+                        f"{highest} the bounds allow"
+                    ),
+                )
+            )
+
+    max_beta = _scalar(constraints, "MAX_BETA", tightest="min")
+    if max_beta is not None:
+        lowest = _extreme_exposure(
+            scores=context.betas,
+            floors=floors,
+            caps=caps,
+            cash_floor=cash_floor,
+            cash_cap=cash_cap,
+            maximise=False,
+        )
+        if lowest > max_beta[0] + tolerance:
+            violations.append(
+                Violation(
+                    constraint_ids=(max_beta[1],),
+                    message=(
+                        f"maximum beta {max_beta[0]} is below the lowest beta "
+                        f"{lowest} the bounds allow"
+                    ),
+                )
+            )
+
+    for constraint_type, direction in (
+        ("MIN_FACTOR_EXPOSURE", "min"),
+        ("MAX_FACTOR_EXPOSURE", "max"),
+    ):
+        tightest = "max" if direction == "min" else "min"
+        stated = _values_by_target(constraints, constraint_type, tightest=tightest)
+        for factor, (limit, limit_id) in sorted(stated.items()):
+            scores = _factor_vector(context, factor)
+            if scores is None:
+                unknowns.append(
+                    Diagnostic(
+                        code=ErrorCode.MISSING_FACTOR_EXPOSURE,
+                        message=(
+                            "user_objective: the "
+                            f"{factor} factor exposure cannot be evaluated "
+                            "because at least one universe asset has no score "
+                            "for it"
+                        ),
+                        field_path="assets.factor_exposures",
+                    )
+                )
+                continue
+            if direction == "min":
+                highest = _extreme_exposure(
+                    scores=scores,
+                    floors=floors,
+                    caps=caps,
+                    cash_floor=cash_floor,
+                    cash_cap=cash_cap,
+                    maximise=True,
+                )
+                if highest < limit - tolerance:
+                    violations.append(
+                        Violation(
+                            constraint_ids=(limit_id,),
+                            message=(
+                                f"minimum {factor} exposure {limit} is above the "
+                                f"highest {highest} the bounds allow"
+                            ),
+                        )
+                    )
+            else:
+                lowest = _extreme_exposure(
+                    scores=scores,
+                    floors=floors,
+                    caps=caps,
+                    cash_floor=cash_floor,
+                    cash_cap=cash_cap,
+                    maximise=False,
+                )
+                if lowest > limit + tolerance:
+                    violations.append(
+                        Violation(
+                            constraint_ids=(limit_id,),
+                            message=(
+                                f"maximum {factor} exposure {limit} is below the "
+                                f"lowest {lowest} the bounds allow"
+                            ),
+                        )
+                    )
+
+    turnover = _scalar(constraints, "MAX_TURNOVER", tightest="min")
+    if turnover is not None:
+        required = _required_turnover(context, floors, caps) / 2
+        if required > turnover[0] + tolerance:
+            violations.append(
+                Violation(
+                    constraint_ids=(turnover[1],),
+                    message=(
+                        f"maximum turnover {turnover[0]} is below the {required} "
+                        "one-way turnover the moved holdings already require"
+                    ),
+                )
+            )
+
+    max_trades = _scalar(constraints, "MAX_TRADES", tightest="min")
+    if max_trades is not None:
+        forced = _forced_trades(context, floors, caps, tolerance)
+        if forced > int(max_trades[0]):
+            violations.append(
+                Violation(
+                    constraint_ids=(max_trades[1],),
+                    message=(
+                        f"maximum trade count {max_trades[0]} is below the "
+                        f"{forced} holdings that already sit outside their bounds"
+                    ),
+                )
+            )
+
+    return _Outcome(violations=tuple(violations), unknowns=tuple(unknowns))
+
+
+def _required_turnover(
+    context: FeasibilityContext,
+    floors: Mapping[str, Decimal],
+    caps: Mapping[str, Decimal],
+) -> Decimal:
+    """Return the total weight distance from today's weights to the box."""
+
+    distance = Decimal(0)
+    for ticker in context.tickers:
+        current = context.weight(ticker)
+        floor = floors.get(ticker, Decimal(0))
+        cap = caps.get(ticker, Decimal(1))
+        if current < floor:
+            distance += floor - current
+        elif current > cap:
+            distance += current - cap
+    return distance
+
+
+def _forced_trades(
+    context: FeasibilityContext,
+    floors: Mapping[str, Decimal],
+    caps: Mapping[str, Decimal],
+    tolerance: Decimal,
+) -> int:
+    """Count the holdings whose current weight already violates their bounds."""
+
+    forced = 0
+    for ticker in context.tickers:
+        current = context.weight(ticker)
+        floor = floors.get(ticker, Decimal(0))
+        cap = caps.get(ticker, Decimal(1))
+        if current < floor - tolerance or current > cap + tolerance:
+            forced += 1
+    return forced
