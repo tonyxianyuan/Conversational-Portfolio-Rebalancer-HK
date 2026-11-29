@@ -268,7 +268,7 @@ def test_structured_log_records_are_complete_and_value_free(
 NOW = datetime(2026, 11, 27, 21, 0, tzinfo=UTC)
 
 
-@pytest.mark.parametrize("example", ["valid_minimal", "infeasible_constraints"])
+@pytest.mark.parametrize("example", ["valid_minimal"])
 def test_normalized_examples_still_return_the_placeholder(example: str) -> None:
     response = json.loads(run_from_files(*_paths(example), now=NOW))
 

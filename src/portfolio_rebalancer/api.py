@@ -11,6 +11,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 from portfolio_rebalancer.codes import ErrorCode
+from portfolio_rebalancer.feasibility import assess_objective
 from portfolio_rebalancer.logging_config import (
     configure_logging,
     new_request_id,
@@ -231,6 +232,19 @@ def run_from_files(
                 errors=normalized.diagnostics,
                 data_timestamp=timestamp,
                 assumptions=cost_assumptions,
+            )
+        )
+
+    report = assess_objective(result, normalized)
+    if report.violations or report.unknowns:
+        # §4.0: a proven contradiction (rule 2) outranks a constraint that
+        # cannot be evaluated (rule 3), so violations decide the status first.
+        return serialize_response(
+            build_pipeline_failure_response(
+                status="INFEASIBLE" if report.violations else "DATA_INSUFFICIENT",
+                errors=report.diagnostics(),
+                data_timestamp=timestamp,
+                assumptions=(*cost_assumptions, *normalized.assumptions),
             )
         )
 

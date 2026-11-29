@@ -169,8 +169,8 @@ def build_pipeline_failure_response(
         warnings=[],
         errors=errors,
         rationale=(
-            f"The request stopped in normalization with status {status}; no "
-            "rebalancing calculation was performed and no trades are proposed."
+            f"The request stopped before any rebalancing calculation with status "
+            f"{status}; no trades are proposed."
         ),
     )
 

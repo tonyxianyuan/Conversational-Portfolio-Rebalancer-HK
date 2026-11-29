@@ -24,9 +24,14 @@ from decimal import Decimal
 
 from portfolio_rebalancer.codes import ErrorCode
 from portfolio_rebalancer.constraints import ParsedConstraint
-from portfolio_rebalancer.models import Diagnostic
+from portfolio_rebalancer.models import (
+    ConstraintUnit,
+    Diagnostic,
+    NumericConstraint,
+    UserObjective,
+)
 from portfolio_rebalancer.money import to_decimal
-from portfolio_rebalancer.normalization import NormalizedPortfolio
+from portfolio_rebalancer.normalization import NormalizedPortfolio, NormalizedState
 from portfolio_rebalancer.numerical import CovarianceResult
 from portfolio_rebalancer.validation import ValidatedInputs
 
@@ -56,6 +61,30 @@ class FeasibilityReport:
         """True when nothing was proven impossible and nothing is unknown."""
 
         return not self.violations and not self.unknowns
+
+    def diagnostics(self) -> tuple[Diagnostic, ...]:
+        """Return the evidence as diagnostics, contradictions before unknowns.
+
+        §4.0 ranks a proven contradiction above an unevaluable constraint, so a
+        caller reading the first diagnostic sees the reason that decided the
+        status even when both kinds are present.
+        """
+
+        return (
+            *(
+                Diagnostic(
+                    code=ErrorCode.CONSTRAINTS_INFEASIBLE,
+                    message=(
+                        "user_objective: constraints "
+                        f"{', '.join(violation.constraint_ids)} cannot all hold: "
+                        f"{violation.message}"
+                    ),
+                    field_path="structured_constraints",
+                )
+                for violation in self.violations
+            ),
+            *self.unknowns,
+        )
 
 
 @dataclass(frozen=True)
@@ -254,6 +283,52 @@ def assess_feasibility(
     return FeasibilityReport(
         violations=tuple(violations),
         unknowns=(*sectors.unknowns, *risk.unknowns),
+    )
+
+
+def constraints_from_objective(
+    objective: UserObjective,
+) -> tuple[ParsedConstraint, ...]:
+    """Return the structured constraints in the shape the checks consume.
+
+    Only the structured channel is read. The objective text is P2.1's concern,
+    and §4.0 ranks a text-versus-structure conflict above feasibility, so
+    re-parsing it here could only produce a second, competing reading.
+    """
+
+    parsed: list[ParsedConstraint] = []
+    for entry in objective.structured_constraints or ():
+        value: Decimal | None = None
+        unit: ConstraintUnit | None = None
+        if isinstance(entry, NumericConstraint):
+            value = to_decimal(entry.value)
+            unit = entry.unit
+        parsed.append(
+            ParsedConstraint(
+                id=entry.id,
+                type=entry.type,
+                target=entry.target,
+                value=value,
+                unit=unit,
+                source_text=entry.source_text or entry.id,
+            )
+        )
+    return tuple(parsed)
+
+
+def assess_objective(
+    validated: ValidatedInputs,
+    normalized: NormalizedState,
+) -> FeasibilityReport:
+    """Run every analytic check on the request, before any solver is called."""
+
+    return assess_feasibility(
+        constraints_from_objective(validated.user_objective),
+        build_context(
+            normalized.portfolio,
+            validated,
+            covariance=normalized.covariance,
+        ),
     )
 
 
