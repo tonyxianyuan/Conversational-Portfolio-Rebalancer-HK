@@ -75,6 +75,7 @@ def test_hkd_rejections(text: str) -> None:
     [
         ("no more than 10 trades", 10, "10 trades"),
         ("at most 250 trades this quarter", 250, "250 trades"),
+        ("no more than 1 trade", 1, "1 trade"),
     ],
 )
 def test_trade_count_forms(text: str, value: int, raw: str) -> None:
@@ -85,7 +86,7 @@ def test_trade_count_forms(text: str, value: int, raw: str) -> None:
     _assert_spans(text, [found[0].span], [raw])
 
 
-@pytest.mark.parametrize("text", ["no more than 10.5 trades", "10 trade", "10trades"])
+@pytest.mark.parametrize("text", ["no more than 10.5 trades", "10trades", "10 traders"])
 def test_trade_count_rejections(text: str) -> None:
     assert find_trade_counts(text) == ()
 

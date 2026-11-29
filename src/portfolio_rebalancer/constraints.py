@@ -59,7 +59,7 @@ _PERCENT_RE = re.compile(
     re.IGNORECASE,
 )
 _HKD_RE = re.compile(rf"(?<!\w)(?:HKD|HK\$)\s*({_AMOUNT_RUN})", re.IGNORECASE)
-_COUNT_RE = re.compile(r"(?<![\w.,+\-])(\d+)\s+trades\b", re.IGNORECASE)
+_COUNT_RE = re.compile(r"(?<![\w.,+\-])(\d+)\s+trades?\b", re.IGNORECASE)
 _RANGE_RE = re.compile(
     rf"(?<!\w)between\s+({_NUMBER}){_PERCENT_TOKEN}\s+and\s+"
     rf"({_NUMBER}){_PERCENT_TOKEN}",
@@ -143,7 +143,11 @@ def find_hkd_amounts(text: str) -> tuple[Extracted[Decimal], ...]:
 
 
 def find_trade_counts(text: str) -> tuple[Extracted[int], ...]:
-    """Return every ``<n> trades`` form in source order."""
+    """Return every ``<n> trade[s]`` form in source order.
+
+    The singular is accepted because §3.5 writes the template as
+    ``<n> trade[s]``: "1 trade" is the natural wording for a one-trade cap.
+    """
 
     return tuple(
         Extracted(int(match.group(1)), Span(match.start(), match.end()))
