@@ -39,6 +39,45 @@ class Relaxation:
     original_limit: Decimal
     proposed_limit: Decimal
     unit: ConstraintUnit | None
+    normalised_change: Decimal
+
+
+def _normalised_change(original: Decimal, proposed: Decimal) -> Decimal:
+    """Return ``|change| / |original limit|``, the §4.8 ranking scale.
+
+    Relative change makes a weight, an HKD amount and a trade count comparable
+    without inventing a per-unit yardstick. A zero limit has no scale, so an
+    absolute change is the only meaningful figure there.
+    """
+
+    change = abs(proposed - original)
+    if original == 0:
+        return change
+    return change / abs(original)
+
+
+def _id_key(identifier: str) -> tuple[int, int, str]:
+    """Order C10 after C9, which a plain string comparison gets wrong."""
+
+    suffix = identifier[1:]
+    return (0, int(suffix), "") if suffix.isdigit() else (1, 0, identifier)
+
+
+def select_best(
+    relaxations: Sequence[Relaxation],
+) -> Relaxation | None:
+    """Return the top-ranked single relaxation: smallest change, then lowest ID.
+
+    §4.8 orders by fewest constraints changed first; every entry here changes
+    exactly one, so that key is constant and only the other two decide.
+    """
+
+    if not relaxations:
+        return None
+    return min(
+        relaxations,
+        key=lambda item: (item.normalised_change, _id_key(item.constraint_id)),
+    )
 
 
 def _clears(
@@ -154,5 +193,13 @@ def find_single_relaxations(
         value = _smallest_restoring(constraints, index, context)
         if value is None or item.value is None:
             continue
-        found.append(Relaxation(item.id, item.value, value, item.unit))
+        found.append(
+            Relaxation(
+                item.id,
+                item.value,
+                value,
+                item.unit,
+                _normalised_change(item.value, value),
+            )
+        )
     return tuple(found)
