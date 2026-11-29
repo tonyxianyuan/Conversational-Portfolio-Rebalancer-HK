@@ -11,7 +11,15 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 from portfolio_rebalancer.codes import ErrorCode
-from portfolio_rebalancer.feasibility import assess_objective
+from portfolio_rebalancer.constraints import (
+    check_text_agreement,
+    parse_objective_text,
+)
+from portfolio_rebalancer.feasibility import (
+    assess_feasibility,
+    build_context,
+    constraints_from_objective,
+)
 from portfolio_rebalancer.logging_config import (
     configure_logging,
     new_request_id,
@@ -205,6 +213,34 @@ def run_from_files(
     )
     cost_assumptions = _cost_assumptions(result.calculation_config)
 
+    # The text channel is a boundary check, so it runs before anything is
+    # normalized: §4.0 ranks an ambiguous or conflicting request above every
+    # later rule.
+    parsed = parse_objective_text(
+        result.user_objective.text,
+        sector_names={asset.sector for asset in result.market_data.assets},
+        tickers=[asset.ticker for asset in result.market_data.assets],
+    )
+    if isinstance(parsed, PipelineFailure):
+        return serialize_response(
+            build_pipeline_failure_response(
+                status=parsed.status,
+                errors=parsed.diagnostics,
+                data_timestamp=timestamp,
+                assumptions=cost_assumptions,
+            )
+        )
+    disagreement = check_text_agreement(parsed, result.user_objective)
+    if disagreement is not None:
+        return serialize_response(
+            build_pipeline_failure_response(
+                status=disagreement.status,
+                errors=disagreement.diagnostics,
+                data_timestamp=timestamp,
+                assumptions=cost_assumptions,
+            )
+        )
+
     moment = now if now is not None else datetime.now(UTC)
     if moment.tzinfo is None or moment.utcoffset() is None:
         # A naive clock would break every timestamp comparison downstream, so it
@@ -235,7 +271,14 @@ def run_from_files(
             )
         )
 
-    report = assess_objective(result, normalized)
+    report = assess_feasibility(
+        constraints_from_objective(result.user_objective) or parsed.constraints,
+        build_context(
+            normalized.portfolio,
+            result,
+            covariance=normalized.covariance,
+        ),
+    )
     if report.violations or report.unknowns:
         # §4.0: a proven contradiction (rule 2) outranks a constraint that
         # cannot be evaluated (rule 3), so violations decide the status first.

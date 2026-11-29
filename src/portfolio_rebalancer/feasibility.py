@@ -31,7 +31,7 @@ from portfolio_rebalancer.models import (
     UserObjective,
 )
 from portfolio_rebalancer.money import to_decimal
-from portfolio_rebalancer.normalization import NormalizedPortfolio, NormalizedState
+from portfolio_rebalancer.normalization import NormalizedPortfolio
 from portfolio_rebalancer.numerical import CovarianceResult
 from portfolio_rebalancer.validation import ValidatedInputs
 
@@ -314,22 +314,6 @@ def constraints_from_objective(
             )
         )
     return tuple(parsed)
-
-
-def assess_objective(
-    validated: ValidatedInputs,
-    normalized: NormalizedState,
-) -> FeasibilityReport:
-    """Run every analytic check on the request, before any solver is called."""
-
-    return assess_feasibility(
-        constraints_from_objective(validated.user_objective),
-        build_context(
-            normalized.portfolio,
-            validated,
-            covariance=normalized.covariance,
-        ),
-    )
 
 
 @dataclass(frozen=True)
