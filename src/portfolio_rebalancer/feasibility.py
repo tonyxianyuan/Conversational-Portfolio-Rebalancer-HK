@@ -378,6 +378,54 @@ def check_position_bounds(
     return tuple(violations)
 
 
+def exclusion_conflicts(
+    constraints: Sequence[ParsedConstraint],
+    *,
+    tolerance: Decimal,
+    field_path: str = "structured_constraints",
+) -> tuple[Diagnostic, ...]:
+    """Return the limits that a stated exclusion has already made impossible.
+
+    ``EXCLUDE_TICKER`` fixes that ticker's weight at zero, which turns the same
+    inequality :func:`check_position_bounds` applies into a decidable conflict: a
+    maximum on the ticker is satisfied by zero, and so is a floor of zero, but any
+    floor above zero cannot hold in any portfolio.
+
+    The verdict is ``INPUT_ERROR`` rather than ``INFEASIBLE`` because the two
+    statements are the client's own and contradict each other before any market
+    data is consulted (§4.0 rule 1, ahead of rule 2). Treating it as infeasibility
+    would also hand §4.8 a candidate to relax, and relaxing either side is the
+    wrong answer: an exclusion may only be changed by an explicit user decision,
+    and the floor is not what needs restating — the request is.
+
+    ``field_path`` names the document location the caller read these constraints
+    from, since the same conflict arrives through either channel.
+    """
+
+    excluded: dict[str, str] = {}
+    for item in constraints:
+        if item.type == "EXCLUDE_TICKER" and item.target is not None:
+            excluded.setdefault(item.target, item.id)
+    if not excluded:
+        return ()
+
+    floors = _values_by_target(constraints, "MIN_POSITION_WEIGHT", tightest="max")
+    return tuple(
+        Diagnostic(
+            code=ErrorCode.CONSTRAINT_SELF_CONTRADICTION,
+            message=(
+                f"user_objective: {excluded[ticker]} excludes {ticker} but "
+                f"{floor_id} requires a minimum weight of {floor} in it; an "
+                "excluded position is held at weight 0, so the two cannot both "
+                "hold"
+            ),
+            field_path=field_path,
+        )
+        for ticker, (floor, floor_id) in sorted(floors.items())
+        if ticker in excluded and floor > tolerance
+    )
+
+
 def check_cash_bounds(
     constraints: Sequence[ParsedConstraint],
     *,

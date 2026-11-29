@@ -19,6 +19,7 @@ from portfolio_rebalancer.feasibility import (
     assess_feasibility,
     build_context,
     constraints_from_objective,
+    exclusion_conflicts,
 )
 from portfolio_rebalancer.logging_config import (
     configure_logging,
@@ -280,6 +281,27 @@ def run_from_files(
         result,
         covariance=normalized.covariance,
     )
+    # §4.0 rule 1 outranks rule 2: a request that contradicts itself is refused
+    # as input, before the feasibility checks get to call it infeasible.
+    conflicts = exclusion_conflicts(
+        constraints,
+        tolerance=context.tolerance,
+        field_path=(
+            "structured_constraints"
+            if result.user_objective.structured_constraints
+            else "text"
+        ),
+    )
+    if conflicts:
+        return serialize_response(
+            build_pipeline_failure_response(
+                status="INPUT_ERROR",
+                errors=conflicts,
+                data_timestamp=timestamp,
+                assumptions=(*cost_assumptions, *normalized.assumptions),
+            )
+        )
+
     report = assess_feasibility(constraints, context)
     if report.violations or report.unknowns:
         # §4.0: a proven contradiction (rule 2) outranks a constraint that

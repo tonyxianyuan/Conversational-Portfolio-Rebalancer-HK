@@ -333,6 +333,8 @@ Determining which failure status to return follows one fixed priority order, app
 5. Data complete but the solver fails or does not converge → `OPTIMIZATION_FAILED`.
 6. Non-finite values or an invalid matrix → `NUMERICAL_ERROR`.
 
+Rule 1 covers a request that contradicts itself before any market data is consulted — specifically, excluding a ticker while also requiring a minimum weight above zero in it. An excluded position is held at weight 0, so no admissible portfolio satisfies both, and the disagreement is between two statements the client made rather than between a limit and the data. It is therefore `INPUT_ERROR` and carries no relaxation proposal: §4.8 would otherwise offer to weaken a limit when the request itself needs restating, and an exclusion may only be changed by an explicit user decision. A maximum on an excluded ticker, or a floor of zero, is satisfied at weight 0 and is not an error. This rule is stated per ticker; the sector-level analogue (excluding every constituent of a sector while requiring a minimum weight in it) is not decided here.
+
 Required data by objective (in addition to prices):
 
 | objective_type | Required data beyond prices | Missing-data status |
