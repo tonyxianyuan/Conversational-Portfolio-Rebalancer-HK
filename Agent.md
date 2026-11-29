@@ -313,7 +313,7 @@ The relaxation search is deterministic and normalized:
 1. Candidate constraints are those identified as contributing to infeasibility; when no irreducible conflict set is available, all hard constraints with numeric limits are candidates.
 2. Relaxation direction only enlarges the feasible region: raise a maximum, lower a minimum. Non-numeric constraints such as `EXCLUDE_TICKER` are never relaxed automatically; they are reported as requiring an explicit user decision.
 3. For each candidate, solve the feasibility problem with only that constraint relaxed and record the smallest change that restores feasibility.
-4. Normalize each change relative to its constraint scale and rank candidates lexicographically by: fewest constraints changed, smallest normalized change, then canonical constraint ID ascending.
+4. Normalize each change as `|proposed − original| / |original|`, so a weight, an HKD amount, and a trade count are comparable without a per-unit yardstick; a zero original has no scale and uses the absolute change. Rank candidates lexicographically by: fewest constraints changed, smallest normalized change, then canonical constraint ID ascending (numeric, so `C9` precedes `C10`).
 5. Propose the top-ranked relaxation. If no single-constraint relaxation restores feasibility, propose the smallest ranked combination and state that a multi-constraint relaxation is required.
 
 `proposed_trades` must be empty unless the user explicitly approves a relaxed constraint and submits a new request.
