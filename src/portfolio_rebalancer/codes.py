@@ -42,6 +42,7 @@ class ErrorCode(StrEnum):
     UNKNOWN_TICKER = "UNKNOWN_TICKER"
 
     # Freshness and reconciliation (normalization stage).
+    INVALID_CLOCK = "INVALID_CLOCK"
     TIMESTAMP_SKEW = "TIMESTAMP_SKEW"
     STALE_DATA = "STALE_DATA"
     REPORTED_WEIGHT_MISMATCH = "REPORTED_WEIGHT_MISMATCH"

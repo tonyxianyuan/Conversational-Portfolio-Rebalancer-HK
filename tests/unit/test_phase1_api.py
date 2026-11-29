@@ -312,3 +312,31 @@ def test_zero_cost_assumption_is_recorded_when_costs_are_absent(
         "Transaction costs are assumed to be zero because no cost "
         "configuration was supplied." in response["assumptions"]
     )
+
+
+def test_naive_clock_is_rejected_instead_of_raising(tmp_path: Path) -> None:
+    paths = list(_paths("valid_minimal"))
+    config = json.loads(
+        (EXAMPLES_DIR / "valid_minimal" / "calculation_config.json").read_text(
+            encoding="utf-8"
+        )
+    )
+    del config["transaction_costs"]
+    config["data_policy"]["max_data_age_seconds"] = 86400
+    paths[3] = tmp_path / "calculation_config.json"
+    paths[3].write_text(json.dumps(config), encoding="utf-8")
+
+    response = json.loads(
+        run_from_files(*paths, now=datetime(2026, 11, 27, 21, 0))
+    )
+
+    _assert_valid_response(response)
+    assert response["status"] == "INPUT_ERROR"
+    assert [error["code"] for error in response["errors"]] == ["INVALID_CLOCK"]
+    assert response["errors"][0]["message"] == "now must be timezone-aware"
+    assert response["errors"][0]["field_path"] is None
+    # The failure response carries the same cost assumption as a success would.
+    assert (
+        "Transaction costs are assumed to be zero because no cost "
+        "configuration was supplied." in response["assumptions"]
+    )

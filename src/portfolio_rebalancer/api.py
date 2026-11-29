@@ -15,8 +15,8 @@ from portfolio_rebalancer.logging_config import (
     configure_logging,
     new_request_id,
 )
-from portfolio_rebalancer.models import Diagnostic, PipelineFailure
-from portfolio_rebalancer.normalization import normalize
+from portfolio_rebalancer.models import CalculationConfig, Diagnostic, PipelineFailure
+from portfolio_rebalancer.normalization import ASSUMPTION_ZERO_COSTS, normalize
 from portfolio_rebalancer.serialization import (
     ResponseValidationError,
     build_input_error_response,
@@ -73,6 +73,14 @@ _FIXED_FALLBACK_JSON = (
 
 def _reject_non_finite_constant(value: str) -> float:
     raise ValueError(f"non-finite JSON number {value} is not allowed")
+
+
+def _cost_assumptions(config: CalculationConfig) -> tuple[str, ...]:
+    """Return the assumption a missing cost configuration implies."""
+
+    if config.transaction_costs is None:
+        return (ASSUMPTION_ZERO_COSTS,)
+    return ()
 
 
 def _parse_finite_float(value: str) -> float:
@@ -194,13 +202,35 @@ def run_from_files(
         result.portfolio_state.as_of,
         result.market_data.as_of,
     )
-    normalized = normalize(result, now=now if now is not None else datetime.now(UTC))
+    cost_assumptions = _cost_assumptions(result.calculation_config)
+
+    moment = now if now is not None else datetime.now(UTC)
+    if moment.tzinfo is None or moment.utcoffset() is None:
+        # A naive clock would break every timestamp comparison downstream, so it
+        # is rejected here instead of being passed to normalization.
+        return serialize_response(
+            build_pipeline_failure_response(
+                status="INPUT_ERROR",
+                errors=(
+                    Diagnostic(
+                        code=ErrorCode.INVALID_CLOCK,
+                        message="now must be timezone-aware",
+                        field_path=None,
+                    ),
+                ),
+                data_timestamp=timestamp,
+                assumptions=cost_assumptions,
+            )
+        )
+
+    normalized = normalize(result, now=moment)
     if isinstance(normalized, PipelineFailure):
         return serialize_response(
             build_pipeline_failure_response(
                 status=normalized.status,
                 errors=normalized.diagnostics,
                 data_timestamp=timestamp,
+                assumptions=cost_assumptions,
             )
         )
 

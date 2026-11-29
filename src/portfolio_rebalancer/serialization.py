@@ -151,15 +151,21 @@ def build_pipeline_failure_response(
     status: str,
     errors: Sequence[Diagnostic],
     data_timestamp: datetime | None,
+    assumptions: Sequence[str] = (),
 ) -> dict[str, object]:
-    """Build a non-OK response for a normalization or numerical failure."""
+    """Build a non-OK response for a normalization or numerical failure.
+
+    Assumptions still belong on a failure: a caller who receives an error may
+    retry, and the cost assumption must not quietly disappear between the two
+    responses.
+    """
 
     if not errors:
         raise ValueError("pipeline failures require at least one diagnostic")
     return _minimal_response(
         status=status,
         data_timestamp=data_timestamp,
-        assumptions=[],
+        assumptions=list(assumptions),
         warnings=[],
         errors=errors,
         rationale=(
