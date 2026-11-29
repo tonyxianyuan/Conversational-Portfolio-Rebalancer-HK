@@ -4,7 +4,6 @@ Each case mutates one document and states the outcome the decision table in
 ``normalization`` promises, so the table and the code cannot drift apart.
 """
 
-import copy
 import json
 from datetime import UTC, datetime
 from decimal import Decimal
@@ -111,28 +110,6 @@ def test_sector_rows_that_disagree_are_rejected() -> None:
         "BENCHMARK_SECTOR_MISMATCH"
     ]
     assert failure.diagnostics[0].field_path == "benchmark.sector_exposures"
-
-
-def test_unmappable_benchmark_holding_warns_instead_of_rejecting() -> None:
-    market = document("market_data.json")
-    market["assets"].append({**copy.deepcopy(market["assets"][0]), "ticker": "DDD"})
-    portfolio = document("portfolio_state.json")
-    portfolio["benchmark"]["weights"] = {
-        "AAA": 0.3,
-        "BBB": 0.3,
-        "CCC": 0.3,
-        "DDD": 0.1,
-    }
-
-    universe = as_universe(build_universe(validated(portfolio, market)))
-
-    assert "DDD" in universe.tickers
-    assert [warning.code for warning in universe.warnings] == [
-        "BENCHMARK_SECTOR_UNRECONCILED"
-    ]
-    assert universe.warnings[0].field_path == "benchmark.sector_exposures"
-    # A warning must not reproduce an input value.
-    assert "DDD" not in universe.warnings[0].message
 
 
 @pytest.mark.parametrize("example", ["valid_minimal", "infeasible_constraints"])

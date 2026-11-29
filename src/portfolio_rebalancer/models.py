@@ -142,7 +142,6 @@ class Position(BoundaryModel):
     ticker: Ticker
     shares: SchemaInt = Field(ge=0)
     reported_weight: float | None = Field(default=None, ge=0, le=1)
-    sector: ShortText
     factor_exposures: FactorExposures | None = None
     cost_lots: list[CostLot] | None = Field(default=None, max_length=200)
 
@@ -197,6 +196,7 @@ class Asset(BoundaryModel):
     ticker: Ticker
     price_hkd: float = Field(gt=0)
     beta: float = Field(ge=-10, le=10)
+    sector: ShortText
     expected_return_annual: float | None = Field(default=None, ge=-1, le=1)
     volatility_annual: float | None = Field(default=None, gt=0, le=5)
     average_daily_volume_20d: float | None = Field(default=None, ge=0)

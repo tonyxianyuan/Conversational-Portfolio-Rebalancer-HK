@@ -170,7 +170,7 @@ def build_universe(validated: ValidatedInputs) -> Universe | PipelineFailure:
     _assert_holdings_are_priced(portfolio, universe)
 
     sector_by_ticker = {
-        position.ticker: position.sector for position in portfolio.positions
+        asset.ticker: asset.sector for asset in market.assets
     }
     benchmark = portfolio.benchmark
     if benchmark is None:
@@ -281,7 +281,7 @@ def build_portfolio(
     positions = tuple(
         NormalizedPosition(
             ticker=position.ticker,
-            sector=position.sector,
+            sector=universe.sector_by_ticker[position.ticker],
             shares=int(position.shares),
             price_hkd=price,
             market_value_hkd=market_value,

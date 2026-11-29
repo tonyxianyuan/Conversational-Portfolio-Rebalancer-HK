@@ -16,12 +16,11 @@
       "items": {
         "type": "object",
         "additionalProperties": false,
-        "required": ["ticker", "shares", "sector"],
+        "required": ["ticker", "shares"],
         "properties": {
           "ticker": {"type": "string", "pattern": "^[A-Z0-9.-]{1,20}$"},
           "shares": {"type": "integer", "minimum": 0},
           "reported_weight": {"type": ["number", "null"], "minimum": 0, "maximum": 1},
-          "sector": {"type": "string", "minLength": 1, "maxLength": 100},
           "factor_exposures": {"$ref": "#/$defs/factors"},
           "cost_lots": {
             "type": "array",

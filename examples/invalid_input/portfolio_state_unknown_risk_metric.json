@@ -3,7 +3,7 @@
   "as_of": "2026-11-27T21:00:00Z",
   "base_currency": "HKD",
   "cash_hkd": 0.0,
-  "positions": [{"ticker": "AAA", "shares": 1, "sector": "Technology"}],
+  "positions": [{"ticker": "AAA", "shares": 1}],
   "reported_risk_metrics": {
     "expected_return": 0.05,
     "volatility": 0.1,

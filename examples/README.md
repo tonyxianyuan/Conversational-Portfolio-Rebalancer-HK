@@ -5,7 +5,7 @@ All fixtures are synthetic and contain no real client or market data. Each direc
 | Directory | Purpose | Expected schema-validation outcome | Expected final status (implemented in later phases) |
 |---|---|---|---|
 | `valid_minimal/` | Smallest complete, internally consistent input set with benchmark, cost lots, factors, liquidity, and a simple return series | All four inputs pass | `OK` with fully populated metrics, gain/loss summary, and compliance evidence |
-| `invalid_input/` | `portfolio_state.json` has a negative share count for AAA and a missing `sector` for BBB | Portfolio schema validation fails | `INPUT_ERROR` before any financial processing |
+| `invalid_input/` | `portfolio_state.json` has a negative share count for AAA and a `base_currency` other than HKD | Portfolio schema validation fails | `INPUT_ERROR` before any financial processing |
 | `infeasible_constraints/` | Individually valid hard constraints `MIN_POSITION_WEIGHT(AAA)=0.20` and `MAX_POSITION_WEIGHT(AAA)=0.10` contradict each other | All four inputs pass | `INFEASIBLE` with a minimum-relaxation proposal; no trades are proposed |
 | `insufficient_data/` | `market_data.json` supplies only prices, betas, and the correlation matrix; no volatilities, expected returns, or return series, while the objective requires volatility | All four inputs pass | `DATA_INSUFFICIENT` because the covariance matrix cannot be constructed for the requested objective |
 

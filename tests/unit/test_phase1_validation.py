@@ -63,7 +63,7 @@ def test_invalid_input_reports_precise_position_field_paths() -> None:
     assert isinstance(result, InputError)
     assert {error.field_path for error in result.errors} == {
         "positions[0].shares",
-        "positions[1].sector",
+        "base_currency",
     }
     assert all(error.code for error in result.errors)
 

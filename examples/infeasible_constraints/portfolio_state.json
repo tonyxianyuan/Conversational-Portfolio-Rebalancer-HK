@@ -8,7 +8,6 @@
       "ticker": "AAA",
       "shares": 100,
       "reported_weight": null,
-      "sector": "Technology",
       "factor_exposures": {
         "growth": 0.8,
         "value": -0.3,
@@ -35,7 +34,6 @@
     {
       "ticker": "BBB",
       "shares": 500,
-      "sector": "Health Care",
       "factor_exposures": {
         "growth": -0.2,
         "value": 0.6,
@@ -56,7 +54,6 @@
     {
       "ticker": "CCC",
       "shares": 1000,
-      "sector": "Financials",
       "factor_exposures": {
         "growth": -0.4,
         "value": 0.8,

@@ -188,6 +188,7 @@ def asset(ticker: str, volatility: float | None) -> Asset:
         ticker=ticker,
         price_hkd=100.0,
         beta=1.0,
+        sector="Technology",
         board_lot_size=100,
         volatility_annual=volatility,
     )

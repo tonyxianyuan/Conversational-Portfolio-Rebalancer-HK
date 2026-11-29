@@ -43,7 +43,7 @@ The following are JSON Schema 2020-12 contracts. `additionalProperties: false` i
 
 Schema source: `schemas/portfolio_state.schema.json`. See §3.5 and §3.6 for cross-field and timestamp semantics.
 
-Required: schema version, timestamp, HKD base currency, cash, and positions. Optional: reported weights, benchmark, reported metrics, position factors, and cost lots. Conditional: cost lots require quantity reconciliation to the position before gain/loss can be computed. Reported values are cross-checks, not substitutes for recomputed post-trade values.
+Required: schema version, timestamp, HKD base currency, cash, and positions. Optional: reported weights, benchmark, reported metrics, position factors, and cost lots. A position carries `ticker`, `shares`, and optionally `reported_weight`, `factor_exposures`, and `cost_lots`; it carries no `sector`, because a listing's sector belongs to `market_data`. Conditional: cost lots require quantity reconciliation to the position before gain/loss can be computed. Reported values are cross-checks, not substitutes for recomputed post-trade values.
 
 #### Benchmark consistency rules (enforced by P1)
 
@@ -55,7 +55,7 @@ Required: schema version, timestamp, HKD base currency, cash, and positions. Opt
 
 Schema source: `schemas/market_data.schema.json`. See §3.5 and §3.6 for cross-field and timestamp semantics.
 
-Required: prices, betas, and the 90-day correlation matrix. Optional: expected returns, volatilities, liquidity, factors, share increments, and simple daily returns. Conditional: volatility-based metrics require aligned annual volatilities; Sortino ratio and historical drawdown estimation require a sufficiently aligned simple-return series. A correlation matrix alone is not enough to calculate volatility, tracking error, Sortino ratio, or maximum drawdown.
+Required: for every asset a price, a beta, a sector, and a board lot size, plus the 90-day correlation matrix. Optional: expected returns, volatilities, liquidity, factors, share increments, and simple daily returns. Conditional: volatility-based metrics require aligned annual volatilities; Sortino ratio and historical drawdown estimation require a sufficiently aligned simple-return series. A correlation matrix alone is not enough to calculate volatility, tracking error, Sortino ratio, or maximum drawdown.
 
 ### 3.3 `user_objective`
 

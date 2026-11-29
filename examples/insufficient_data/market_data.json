@@ -6,18 +6,21 @@
       "ticker": "AAA",
       "price_hkd": 150.0,
       "beta": 1.1,
+      "sector": "Technology",
       "board_lot_size": 100
     },
     {
       "ticker": "BBB",
       "price_hkd": 200.0,
       "beta": 0.8,
+      "sector": "Health Care",
       "board_lot_size": 500
     },
     {
       "ticker": "CCC",
       "price_hkd": 80.0,
       "beta": 1.0,
+      "sector": "Financials",
       "board_lot_size": 1000
     }
   ],

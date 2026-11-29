@@ -64,7 +64,11 @@ def test_invalid_files_return_schema_valid_input_error() -> None:
     assert response["proposed_trades"] == []
     assert {error["field_path"] for error in response["errors"]} == {
         "positions[0].shares",
-        "positions[1].sector",
+        "base_currency",
+    }
+    assert {error["code"] for error in response["errors"]} == {
+        "FIELD_VALUE_OUT_OF_RANGE",
+        "INVALID_FIELD_VALUE",
     }
 
 
