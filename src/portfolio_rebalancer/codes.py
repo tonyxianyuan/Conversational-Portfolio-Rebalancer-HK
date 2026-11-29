@@ -41,6 +41,10 @@ class ErrorCode(StrEnum):
     DUPLICATE_TICKER = "DUPLICATE_TICKER"
     UNKNOWN_TICKER = "UNKNOWN_TICKER"
 
+    # Objective-text parsing (Agent.md §3.5).
+    UNSUPPORTED_PHRASE = "UNSUPPORTED_PHRASE"
+    AMBIGUOUS_PHRASE = "AMBIGUOUS_PHRASE"
+
     # Freshness and reconciliation (normalization stage).
     INVALID_CLOCK = "INVALID_CLOCK"
     TIMESTAMP_SKEW = "TIMESTAMP_SKEW"

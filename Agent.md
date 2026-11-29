@@ -79,7 +79,7 @@ The parser implements a **closed grammar**: the only text it accepts is the fini
 
 #### Clause segmentation
 
-`text` is segmented into clauses on full stops, semicolons, commas, and the connectors `while` and `and`. Two constructs are recognised atomically **before** segmentation and are never split: the range construct `between <pct> and <pct>`, and thousands separators inside an `<hkd>` amount. Every clause must match exactly one objective pattern or one constraint pattern (a range clause yields two constraints from one pattern). A clause that matches none — including pleasantries, prose, and non-English text — returns `INPUT_ERROR`.
+`text` is segmented into clauses on semicolons, on full stops and commas that are followed by whitespace or by the end of the text, and on the connectors `while` and `and`. The lookahead is what keeps a decimal point (`0.3`), a thousands separator (`500,000`), and a dotted ticker (`0700.HK`) inside one clause. The range construct `between <pct> and <pct>` is recognised before segmentation, so its `and` is never a separator. A leading `also` left in a clause is dropped. Every clause must match exactly one objective pattern or one constraint pattern (a range clause yields two constraints from one pattern). A clause that matches none — including pleasantries, prose, and non-English text — returns `INPUT_ERROR`.
 
 #### Lexical forms
 
@@ -96,8 +96,8 @@ Rules: a bare `$` is ambiguous and returns `INPUT_ERROR`; written-out numbers ar
 
 All bounds are **inclusive**; the wording does not change inclusivity, and the boundary case is judged with the tolerances in §3.4.
 
-- `<max>` = `at most` | `no more than` | `not more than` | `at or below` | `below` | `under` | `up to` | `less than` — or the verb forms `cap <target> at`, `limit <target> to`.
-- `<min>` = `at least` | `no less than` | `not less than` | `at or above` | `above` | `minimum of` | `more than`.
+- `<max>` = `at most` | `no more than` | `not more than` | `at or below` | `below` | `under` | `up to` | `less than` — or the verb forms `cap <target> at`, `limit <target> to`. A prepositional `at` in front of a comparison is optional, so `at no more than` reads the same as `no more than`.
+- `<min>` = `at least` | `no less than` | `not less than` | `at or above` | `above` | `minimum of` | `more than`, with the same optional `at`.
 
 A range phrase `between <pct-a> and <pct-b>` on one target yields the pair `<min> = <pct-a>`, `<max> = <pct-b>`; it is malformed and returns `INPUT_ERROR` unless `<pct-a> < <pct-b>`.
 
@@ -109,11 +109,12 @@ The unit marker is mandatory and type-specific: weight, return, volatility, trac
 
 A constraint subject is resolved in this order:
 
-1. If the clause names the subject with the word `sector` (for example `Technology sector`), the target is a sector.
-2. Otherwise the subject token is compared, case-insensitively, against the sector names supplied by `market_data.assets[].sector`, and, upper-cased, against the ticker pattern `^[A-Z0-9.-]{1,20}$`. Exactly one match wins.
-3. If both match (a sector name that is also ticker-shaped), or neither matches, the clause returns `INPUT_ERROR`.
+1. If the clause names the subject with the word `sector` (for example `Technology sector`), the target is a sector and the name must be supplied by `market_data.assets[].sector`.
+2. Otherwise the subject token is compared, case-insensitively, against the supplied sector names and, upper-cased, against the supplied universe tickers. Exactly one match wins.
+3. If both match — a sector name that is also a supplied ticker — the clause returns `INPUT_ERROR`, and the caller can disambiguate with the word `sector`.
+4. If neither matches, the token is accepted as a ticker when it is ticker-shaped after upper-casing (`^[A-Z0-9.-]{1,20}$`), so an exclusion may name an unheld ticker; otherwise the clause returns `INPUT_ERROR`.
 
-Ticker targets are not required to exist in the universe at parse time (an exclusion may name an unheld ticker); membership is checked in normalization and feasibility. A `<factor>` target is one of the six factor names (`growth`, `value`, `momentum`, `quality`, `low_volatility`, `size`), matched case-insensitively with spaces and underscores interchangeable (`low volatility` → `low_volatility`), and is recognised only inside the factor-exposure template, so the bare words `growth` or `value` never parse as factors.
+Sector names are compared against the supplied list rather than against a name shape, because every alphabetic word is ticker-shaped once upper-cased; a shape test alone would make every sector clause ambiguous. A `<factor>` target is one of the six factor names (`growth`, `value`, `momentum`, `quality`, `low_volatility`, `size`), matched case-insensitively with spaces and underscores interchangeable (`low volatility` → `low_volatility`), and is recognised only inside the factor-exposure template, so the bare words `growth` or `value` never parse as factors.
 
 #### Constraint phrase table
 
@@ -132,7 +133,7 @@ Templates use `[...]` for optional words. `<bound>` is `<min>` or `<max>` per th
 | `MAX_BETA` | `[portfolio] beta <max> <num>` | — | DECIMAL | `beta no more than 1.2` → `1.2` |
 | `MAX_TRACKING_ERROR` | `tracking error <max> <pct>` | — | DECIMAL | `tracking error at most 3%` → `0.03` |
 | `MAX_TURNOVER` | `turnover <max> <pct>` | — | DECIMAL | `turnover under 20%` → `0.20` |
-| `MAX_TRADES` | `<max> <n> trades` | — | COUNT | `no more than 10 trades` → `10` |
+| `MAX_TRADES` | `<max> <n> trade[s]` | — | COUNT | `no more than 10 trades` → `10` |
 | `MIN_CASH_WEIGHT` | `[keep\|hold] <min> <pct> in cash` or `cash <min> <pct>` | — | DECIMAL | `keep at least 5% in cash` → `0.05` |
 | `MAX_CASH_WEIGHT` | `cash <max> <pct>` or `[keep] <max> <pct> in cash` | — | DECIMAL | `cash at most 30%` → `0.30` |
 | `MAX_TOP5_WEIGHT` | `top 5 [positions] <max> <pct> [in total]` (`top 5`, `top-5`, `top five`) | — | DECIMAL | `top 5 at most 60% in total` → `0.60` |
@@ -164,7 +165,7 @@ The following always return `INPUT_ERROR`, never an inferred value:
 | `risk` without the word `volatility` (for example `reduce risk a little`) | ambiguous quantity |
 | `Sharpe above 1.2` and other Sharpe-bound phrasing | no such constraint type exists |
 | `$500,000` without the `HK` marker | ambiguous currency |
-| a subject that is both a supplied sector name and ticker-shaped | ambiguous target |
+| a subject that is both a supplied sector name and a supplied ticker | ambiguous target |
 | `between 20% and 10%` | malformed range |
 | `no more than 10.5 trades` | non-integral count |
 | non-English text | grammar is English-only |
