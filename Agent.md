@@ -48,7 +48,7 @@ Required: schema version, timestamp, HKD base currency, cash, and positions. Opt
 #### Benchmark consistency rules (enforced by P1)
 
 - `benchmark.weights` must sum to at most `1 + weight_sum_tolerance`; a benchmark weight sum above that is `INPUT_ERROR`.
-- When both `benchmark.weights` and `benchmark.sector_exposures` are supplied, they must be consistent: each sector's benchmark weight is the sum of the benchmark weights of the assets mapped to that sector. If an asset-to-sector mapping is unavailable for any benchmark asset, the two views cannot be reconciled and the inconsistency is reported as a warning rather than silently trusted. If the two views are both fully mapped and disagree by more than `constraint_tolerance`, the request is `INPUT_ERROR`.
+- When both `benchmark.weights` and `benchmark.sector_exposures` are supplied, they must be consistent: each sector's benchmark weight is the sum of the benchmark weights of the assets in that sector. Every asset carries a `sector`, so the two views are always reconcilable and a partially reconcilable case does not exist; a disagreement beyond `constraint_tolerance` is `INPUT_ERROR`.
 - `reported_risk_metrics` accepts only the eight metric names defined in §4.2; any other key is rejected at schema validation.
 
 ### 3.2 `market_data`
@@ -61,7 +61,7 @@ Required: for every asset a price, a beta, a sector, and a board lot size, plus 
 
 Schema source: `schemas/user_objective.schema.json`. See §3.5 for objective interpretation.
 
-Required: natural-language `text`. Optional: objective type and structured constraints. Conditional: position and exclusion constraints require a ticker target; sector constraints require a canonical sector name; factor constraints require one of the six factor names (`growth`, `value`, `momentum`, `quality`, `low_volatility`, `size`); every other constraint type carries no target. `MAX_TRADES` uses `COUNT` and a whole-number value; realized gains use `HKD`; all other constraint types use `DECIMAL`. `RATIO` is not a constraint unit in V1.
+Required: natural-language `text`. Optional: objective type and structured constraints. Conditional: position and exclusion constraints require a ticker target; sector constraints require a sector name as supplied by `market_data.assets[].sector`, and that name may refer to a ticker the portfolio does not hold yet; factor constraints require one of the six factor names (`growth`, `value`, `momentum`, `quality`, `low_volatility`, `size`); every other constraint type carries no target. `MAX_TRADES` uses `COUNT` and a whole-number value; realized gains use `HKD`; all other constraint types use `DECIMAL`. `RATIO` is not a constraint unit in V1.
 
 These conditional rules live in exactly one place, the table in `src/portfolio_rebalancer/constraint_rules.py`, and are enforced by the typed layer with error code `INVALID_CONSTRAINT_SHAPE`; the JSON Schema checks structure only and deliberately encodes no `if`/`then` copy of them.
 
@@ -257,6 +257,7 @@ Required data by objective (in addition to prices):
 - **Metrics:** retain internal precision and serialize using round-half-even to configured decimals. Reject NaN and infinity.
 - **Annualization:** expected returns, volatility, downside deviation, and tracking error are annualized. The configured annualization factor is mandatory; no implicit 252-day default exists.
 - **Null handling:** unavailable means `null` plus a warning. Never substitute zero for missing data. Optional input absence and calculation unavailability must be distinguishable in warnings.
+- **Sectors:** a listing's sector is supplied once, by `market_data.assets[].sector`. `portfolio_state.positions` carries no sector, so a position is always classified by its asset and the two can never disagree.
 - **Stable ordering:** SELLs before BUYs, then ticker ascending; constraints by canonical ID; sectors and factors by documented key order; gain/loss lots by ticker, acquisition date, and lot ID; warnings by code and field path.
 
 ## 5.1 Budget Identity
