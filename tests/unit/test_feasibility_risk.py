@@ -170,6 +170,24 @@ def test_tracking_error_below_the_forced_distance_is_infeasible() -> None:
     assert "force away from the benchmark" in outcome.violations[0].message
 
 
+def test_tracking_error_counts_the_benchmark_cash_leg() -> None:
+    # The benchmark invests 95%, so it holds 5% cash. A 50% cash floor already
+    # puts the portfolio 0.45 away from it, and ignoring that leg would report
+    # no contradiction.
+    benchmark = {"AAA": Decimal("0.60"), "BBB": Decimal("0.30"), "CCC": Decimal("0.05")}
+    constraints = [
+        _constraint("C1", "MIN_CASH_WEIGHT", "0.50"),
+        _constraint("C2", "MAX_TRACKING_ERROR", "0.01"),
+    ]
+
+    outcome = check_risk_bounds(
+        constraints,
+        _context(covariance=_covariance(), benchmark=benchmark),
+    )
+
+    assert [violation.constraint_ids for violation in outcome.violations] == [("C2",)]
+
+
 def test_tracking_error_without_a_benchmark_is_unknown_not_infeasible() -> None:
     constraints = [_constraint("C1", "MAX_TRACKING_ERROR", "0.01")]
 

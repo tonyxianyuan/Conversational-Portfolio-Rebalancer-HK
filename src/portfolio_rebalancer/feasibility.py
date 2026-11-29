@@ -678,8 +678,19 @@ def _tracking_distance(
     context: FeasibilityContext,
     floors: Mapping[str, Decimal],
     caps: Mapping[str, Decimal],
+    cash_floor: Decimal,
+    cash_cap: Decimal,
 ) -> Decimal:
-    """Return the L1 distance from the box to the benchmark weights."""
+    """Return the L1 distance from the box to the benchmark weights.
+
+    The benchmark carries an implicit cash leg of ``1 - sum(weights)``: the
+    universe reconciles benchmark weights against a ceiling of 1, so a benchmark
+    that invests 95% holds 5% cash by construction. The portfolio's own cash
+    floor and cap bound that leg, because holding cash is its choice. Leaving
+    the leg out would understate how far the constraints already force the
+    portfolio away from the benchmark, and a floor that is too low is a missed
+    contradiction rather than a false one.
+    """
 
     assert context.benchmark_weights is not None
     distance = Decimal(0)
@@ -688,7 +699,13 @@ def _tracking_distance(
         floor = floors.get(ticker, Decimal(0))
         cap = caps.get(ticker, Decimal(1))
         distance += max(Decimal(0), floor - benchmark, benchmark - cap)
-    return distance
+    invested = sum(context.benchmark_weights.values(), Decimal(0))
+    benchmark_cash = max(Decimal(0), Decimal(1) - invested)
+    return distance + max(
+        Decimal(0),
+        cash_floor - benchmark_cash,
+        benchmark_cash - cash_cap,
+    )
 
 
 def _factor_vector(
@@ -764,7 +781,14 @@ def check_risk_bounds(
                         )
                     )
                 else:
-                    distance = _tracking_distance(covariance, context, floors, caps)
+                    distance = _tracking_distance(
+                        covariance,
+                        context,
+                        floors,
+                        caps,
+                        cash_floor,
+                        cash_cap,
+                    )
                     floor_sigma = _risk_floor(eigenvalue, distance, size)
                     if tracking[0] < floor_sigma - tolerance:
                         violations.append(
