@@ -1,6 +1,7 @@
 """Golden responses must validate against the public response schema."""
 
 import json
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
@@ -8,11 +9,20 @@ import pytest
 from jsonschema import Draft202012Validator, FormatChecker
 from jsonschema.validators import validator_for
 
+from portfolio_rebalancer.api import run_from_files
+
 ROOT = Path(__file__).resolve().parents[2]
 GOLDEN_DIR = ROOT / "tests" / "golden"
 RESPONSE_SCHEMA_PATH = ROOT / "schemas" / "rebalancing_response.schema.json"
 
 GOLDEN_FILES = ["ok_valid_minimal.json", "infeasible_constraints.json"]
+EXAMPLES_DIR = ROOT / "examples"
+INPUT_FILENAMES = (
+    "portfolio_state.json",
+    "market_data.json",
+    "user_objective.json",
+    "calculation_config.json",
+)
 
 
 def _load_response_schema() -> dict[str, object]:
@@ -104,3 +114,19 @@ def test_duplicate_order_sequence_entry_is_rejected() -> None:
     errors = list(_validator().iter_errors(response))
 
     assert errors, "order_sequence entries must be unique"
+
+
+def test_the_live_infeasible_response_matches_the_golden() -> None:
+    """The golden is the documented target, so drift from it must be deliberate."""
+
+    paths = tuple(
+        EXAMPLES_DIR / "infeasible_constraints" / name for name in INPUT_FILENAMES
+    )
+    live = json.loads(
+        run_from_files(*paths, now=datetime(2026, 11, 27, 21, 0, tzinfo=UTC))
+    )
+    golden = json.loads(
+        (GOLDEN_DIR / "infeasible_constraints.json").read_text(encoding="utf-8")
+    )
+
+    assert live == golden

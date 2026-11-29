@@ -333,3 +333,92 @@ def find_best_combination(
         if best is None or _combination_change(change) < _combination_change(best):
             best = change
     return best
+
+
+@dataclass(frozen=True)
+class RelaxationProposal:
+    """The §4.8 object: what is contradictory, and the smallest fix found."""
+
+    infeasible_constraint_ids: tuple[str, ...]
+    explanation: str
+    relaxations: tuple[Relaxation, ...]
+    minimum_relaxation_basis: str
+    requires_user_approval: bool
+
+
+def _short(value: Decimal) -> str:
+    return f"{value:.4f}"
+
+
+def propose(
+    constraints: Sequence[ParsedConstraint],
+    context: FeasibilityContext,
+) -> RelaxationProposal | None:
+    """Return the proposal for a contradictory request, or ``None`` if feasible.
+
+    Every claim in ``minimum_relaxation_basis`` is about this search and no more:
+    it names how many candidates were tried and the change the winner needed.
+    When nothing works the proposal still names the conflicts with an empty
+    relaxation list, because §4.8 requires the object and a silent omission would
+    read as "no problem".
+    """
+
+    report = assess_feasibility(constraints, context)
+    if not report.violations:
+        return None
+
+    identifiers = tuple(
+        sorted(
+            {
+                identifier
+                for violation in report.violations
+                for identifier in violation.constraint_ids
+            },
+            key=_id_key,
+        )
+    )
+    explanation = "; ".join(
+        f"{', '.join(violation.constraint_ids)} cannot hold together: "
+        f"{violation.message}"
+        for violation in report.violations
+    )
+
+    singles = find_single_relaxations(constraints, context)
+    if singles:
+        best = select_best(singles)
+        assert best is not None
+        chosen: tuple[Relaxation, ...] = (best,)
+        candidates = len(_candidates(constraints, report))
+        basis = (
+            f"Each of the {candidates} candidate constraints was relaxed alone; "
+            f"{best.constraint_id} needed the smallest change relative to its own "
+            f"limit ({_short(best.normalised_change)}) of the {len(singles)} that "
+            "cleared every violation."
+        )
+    else:
+        combination = find_best_combination(constraints, context)
+        if combination is None:
+            chosen = ()
+            basis = (
+                "No single change and no candidate pair cleared every violation, "
+                "so no supported relaxation is proposed: resolving this needs a "
+                "decision the search cannot make."
+            )
+        else:
+            chosen = combination
+            basis = (
+                "No single change cleared every violation; of the candidate "
+                "pairs, "
+                f"{', '.join(item.constraint_id for item in combination)} needed "
+                "the smallest total change relative to their own limits "
+                f"({_short(_combination_change(combination))}). A multi-constraint "
+                "relaxation is required."
+            )
+
+    return RelaxationProposal(
+        infeasible_constraint_ids=identifiers,
+        explanation=explanation,
+        relaxations=chosen,
+        minimum_relaxation_basis=basis,
+        requires_user_approval=True,
+    )

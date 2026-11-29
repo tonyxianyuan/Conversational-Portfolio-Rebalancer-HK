@@ -51,8 +51,10 @@ def test_infeasible_fixture_is_detected_analytically() -> None:
     assert "C1" in message and "C2" in message
     assert "minimum weight 0.2 exceeds the maximum weight 0.1" in message
     assert response["errors"][0]["field_path"] == "structured_constraints"
-    # P2.3 owns the relaxation proposal; §4.0's status must not wait for it.
-    assert response["constraint_relaxation_proposal"] is None
+    # P2.3 answers §4.8's "with a relaxation proposal" on the same response.
+    proposal = response["constraint_relaxation_proposal"]
+    assert proposal["infeasible_constraint_ids"] == ["C1", "C2"]
+    assert proposal["requires_user_approval"] is True
 
 
 def test_proven_contradiction_outranks_an_unevaluable_constraint(

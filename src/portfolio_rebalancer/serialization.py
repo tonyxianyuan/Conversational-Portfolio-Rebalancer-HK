@@ -4,6 +4,7 @@ import json
 from collections.abc import Mapping, Sequence
 from dataclasses import asdict
 from datetime import UTC, datetime
+from decimal import Decimal
 from functools import lru_cache
 from importlib.resources import files
 
@@ -11,6 +12,7 @@ from jsonschema import Draft202012Validator, FormatChecker
 
 from portfolio_rebalancer.codes import ErrorCode
 from portfolio_rebalancer.models import Diagnostic
+from portfolio_rebalancer.relaxation import Relaxation, RelaxationProposal
 
 _SCHEMA_BUNDLE = files("portfolio_rebalancer.schemas")
 RESPONSE_SCHEMA_NAME = "rebalancing_response.schema.json"
@@ -72,6 +74,7 @@ def _minimal_response(
     warnings: Sequence[Diagnostic],
     errors: Sequence[Diagnostic] | None,
     rationale: str,
+    proposal: dict[str, object] | None = None,
 ) -> dict[str, object]:
     return {
         "status": status,
@@ -86,7 +89,7 @@ def _minimal_response(
         "constraint_compliance_check": None,
         "execution_notes": None,
         "one_paragraph_rationale": rationale,
-        "constraint_relaxation_proposal": None,
+        "constraint_relaxation_proposal": proposal,
         "errors": (
             None if errors is None else [asdict(error) for error in errors]
         ),
@@ -152,12 +155,14 @@ def build_pipeline_failure_response(
     errors: Sequence[Diagnostic],
     data_timestamp: datetime | None,
     assumptions: Sequence[str] = (),
+    proposal: RelaxationProposal | None = None,
 ) -> dict[str, object]:
-    """Build a non-OK response for a normalization or numerical failure.
+    """Build a non-OK response for a normalization, numerical, or feasibility stop.
 
     Assumptions still belong on a failure: a caller who receives an error may
     retry, and the cost assumption must not quietly disappear between the two
-    responses.
+    responses. ``proposal`` is only ever set for ``INFEASIBLE``, which §4.8 makes
+    the one status that explains how to proceed.
     """
 
     if not errors:
@@ -168,11 +173,56 @@ def build_pipeline_failure_response(
         assumptions=list(assumptions),
         warnings=[],
         errors=errors,
+        proposal=build_relaxation_proposal(proposal),
         rationale=(
             f"The request stopped before any rebalancing calculation with status "
             f"{status}; no trades are proposed."
         ),
     )
+
+
+def _plain(value: Decimal) -> str:
+    """Render a Decimal without the trailing zeros the snapping quantum adds."""
+
+    return format(value.normalize(), "f")
+
+
+def _direction(item: Relaxation) -> str:
+    return "Raising" if item.proposed_limit > item.original_limit else "Lowering"
+
+
+def build_relaxation_proposal(
+    proposal: RelaxationProposal | None,
+) -> dict[str, object] | None:
+    """Render the §4.8 object in the shape the response schema requires."""
+
+    if proposal is None:
+        return None
+    return {
+        "infeasible_constraint_ids": list(proposal.infeasible_constraint_ids),
+        "explanation": proposal.explanation,
+        "relaxations": [
+            {
+                "constraint_id": item.constraint_id,
+                "original_limit": float(item.original_limit),
+                "proposed_limit": float(item.proposed_limit),
+                "unit": None if item.unit is None else item.unit.value,
+                "rationale": (
+                    f"{_direction(item)} {item.constraint_id} is the smallest "
+                    "change relative to its own limit that clears every "
+                    "violation."
+                ),
+                "expected_impact": (
+                    f"{item.constraint_id} may then move from "
+                    f"{_plain(item.original_limit)} to "
+                    f"{_plain(item.proposed_limit)}."
+                ),
+            }
+            for item in proposal.relaxations
+        ],
+        "minimum_relaxation_basis": proposal.minimum_relaxation_basis,
+        "requires_user_approval": proposal.requires_user_approval,
+    }
 
 
 def build_output_validation_failure_response(

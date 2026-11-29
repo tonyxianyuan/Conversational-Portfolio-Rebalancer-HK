@@ -234,7 +234,7 @@ def check_budget_identity(
                 constraint_ids=cited,
                 message=(
                     f"minimum position and cash weights sum to {floor_total}, "
-                    f"above the 1 + {tolerance} budget"
+                    f"above the 1 + {format(tolerance, 'f')} budget"
                 ),
             )
         )

@@ -26,6 +26,7 @@ from portfolio_rebalancer.logging_config import (
 )
 from portfolio_rebalancer.models import CalculationConfig, Diagnostic, PipelineFailure
 from portfolio_rebalancer.normalization import ASSUMPTION_ZERO_COSTS, normalize
+from portfolio_rebalancer.relaxation import propose
 from portfolio_rebalancer.serialization import (
     ResponseValidationError,
     build_input_error_response,
@@ -271,14 +272,15 @@ def run_from_files(
             )
         )
 
-    report = assess_feasibility(
-        constraints_from_objective(result.user_objective) or parsed.constraints,
-        build_context(
-            normalized.portfolio,
-            result,
-            covariance=normalized.covariance,
-        ),
+    constraints = (
+        constraints_from_objective(result.user_objective) or parsed.constraints
     )
+    context = build_context(
+        normalized.portfolio,
+        result,
+        covariance=normalized.covariance,
+    )
+    report = assess_feasibility(constraints, context)
     if report.violations or report.unknowns:
         # §4.0: a proven contradiction (rule 2) outranks a constraint that
         # cannot be evaluated (rule 3), so violations decide the status first.
@@ -288,6 +290,7 @@ def run_from_files(
                 errors=report.diagnostics(),
                 data_timestamp=timestamp,
                 assumptions=(*cost_assumptions, *normalized.assumptions),
+                proposal=propose(constraints, context),
             )
         )
 
