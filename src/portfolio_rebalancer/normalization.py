@@ -27,7 +27,7 @@ here raises for a data problem and none decides the final response status: that
 mapping belongs to the response contract, not to normalization.
 """
 
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime
 from decimal import Decimal
@@ -431,6 +431,7 @@ class NormalizedState:
 
 def _optional_covariance(
     validated: ValidatedInputs,
+    tickers: Sequence[str],
 ) -> tuple[CovarianceResult | None, Diagnostic | None] | PipelineFailure:
     """Build the covariance when every asset has a volatility, else warn."""
 
@@ -456,7 +457,7 @@ def _optional_covariance(
     if isinstance(psd_report, PipelineFailure):
         return psd_report
 
-    built = build_covariance(array, assets)
+    built = build_covariance(array, assets, tickers)
     if isinstance(built, PipelineFailure):
         return built
     return built, None
@@ -493,7 +494,7 @@ def normalize(
     ]
 
     covariance, covariance_warning = None, None
-    covariance_result = _optional_covariance(validated)
+    covariance_result = _optional_covariance(validated, universe_result.tickers)
     if isinstance(covariance_result, PipelineFailure):
         return covariance_result
     covariance, covariance_warning = covariance_result

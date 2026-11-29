@@ -198,7 +198,7 @@ def test_covariance_matches_the_hand_computation() -> None:
     matrix = correlation_array([[1.0, 0.5], [0.5, 1.0]])
     assets = [asset("T0", 0.2), asset("T1", 0.3)]
 
-    result = build_covariance(matrix, assets)
+    result = build_covariance(matrix, assets, ("T0", "T1"))
     assert isinstance(result, CovarianceResult), result
 
     assert result.values[0, 0] == pytest.approx(0.04)
@@ -218,6 +218,7 @@ def test_missing_volatility_lists_every_affected_ticker() -> None:
         build_covariance(
             matrix,
             [asset("T0", 0.2), asset("T1", None), asset("T2", None)],
+            ("T0", "T1", "T2"),
         )
     )
 
@@ -225,3 +226,70 @@ def test_missing_volatility_lists_every_affected_ticker() -> None:
     assert [error.code for error in failure.diagnostics] == ["MISSING_VOLATILITY"]
     message = failure.diagnostics[0].message
     assert "T1" in message and "T2" in message
+
+
+def array_with(tickers: list[str], values: list[list[float]]) -> CorrelationArray:
+    return CorrelationArray(
+        tickers=tuple(tickers),
+        values=np.asarray(values, dtype=np.float64),
+    )
+
+
+def test_permuted_matrix_is_reordered_to_the_universe() -> None:
+    # The matrix lists CCC first; the universe is alphabetical.
+    matrix = array_with(
+        ["CCC", "AAA", "BBB"],
+        [
+            [1.0, 0.30, 0.20],
+            [0.30, 1.0, 0.25],
+            [0.20, 0.25, 1.0],
+        ],
+    )
+    assets = [asset("AAA", 0.2), asset("BBB", 0.3), asset("CCC", 0.4)]
+
+    result = build_covariance(matrix, assets, ("AAA", "BBB", "CCC"))
+    assert isinstance(result, CovarianceResult), result
+
+    assert result.tickers == ("AAA", "BBB", "CCC")
+    # Variances sit on the diagonal in universe order.
+    assert result.values[0, 0] == pytest.approx(0.04)
+    assert result.values[1, 1] == pytest.approx(0.09)
+    assert result.values[2, 2] == pytest.approx(0.16)
+    # AAA-CCC correlation is 0.30 both before and after the reorder.
+    assert result.values[0, 2] == pytest.approx(0.30 * 0.2 * 0.4)
+    assert result.report.max_off_diagonal_correlation == pytest.approx(0.30)
+
+
+def test_matrix_missing_a_universe_ticker_is_rejected() -> None:
+    matrix = array_with(["AAA", "BBB"], [[1.0, 0.2], [0.2, 1.0]])
+
+    failure = as_failure(
+        build_covariance(
+            matrix,
+            [asset("AAA", 0.2), asset("BBB", 0.3), asset("CCC", 0.4)],
+            ("AAA", "BBB", "CCC"),
+        )
+    )
+
+    assert failure.status == "DATA_INSUFFICIENT"
+    assert [error.code for error in failure.diagnostics] == [
+        "CORRELATION_UNIVERSE_MISMATCH"
+    ]
+    assert "missing from the matrix: CCC" in failure.diagnostics[0].message
+
+
+def test_matrix_with_a_ticker_outside_the_universe_is_rejected() -> None:
+    matrix = array_with(
+        ["AAA", "BBB", "ZZZ"],
+        [[1.0, 0.2, 0.1], [0.2, 1.0, 0.1], [0.1, 0.1, 1.0]],
+    )
+
+    failure = as_failure(
+        build_covariance(
+            matrix,
+            [asset("AAA", 0.2), asset("BBB", 0.3)],
+            ("AAA", "BBB"),
+        )
+    )
+
+    assert "absent from the universe: ZZZ" in failure.diagnostics[0].message

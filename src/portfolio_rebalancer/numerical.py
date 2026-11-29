@@ -143,8 +143,14 @@ class NumericalQualityReport:
 
 @dataclass(frozen=True)
 class CovarianceResult:
-    """The covariance matrix plus the evidence a reviewer needs to judge it."""
+    """The covariance matrix plus the evidence a reviewer needs to judge it.
 
+    ``tickers`` names the rows and columns in order. The correlation matrix may
+    arrive in any order, so without this the rows would silently belong to
+    whichever order the caller happened to supply.
+    """
+
+    tickers: tuple[str, ...]
     values: NDArray[np.float64]
     report: NumericalQualityReport
 
@@ -152,13 +158,44 @@ class CovarianceResult:
 def build_covariance(
     matrix: CorrelationArray,
     assets: Sequence[Asset],
+    tickers: Sequence[str],
 ) -> CovarianceResult | PipelineFailure:
-    """Build ``cov_ij = corr_ij * vol_i * vol_j`` in ticker order.
+    """Build ``cov_ij = corr_ij * vol_i * vol_j`` in the caller's ticker order.
 
-    A missing annual volatility is reported once, listing every affected
-    ticker, because the caller has to fix them together: returning on the first
-    one would turn a single round trip into several.
+    The correlation matrix must cover exactly the given universe: a subset or a
+    superset is a data problem the caller has to fix, not something to
+    reconcile silently. Rows and columns are reordered to ``tickers`` before
+    any arithmetic, so a permuted matrix produces a covariance whose rows match
+    the universe.
     """
+
+    matrix_tickers = set(matrix.tickers)
+    universe = set(tickers)
+    missing_tickers = sorted(universe - matrix_tickers)
+    extra_tickers = sorted(matrix_tickers - universe)
+    if missing_tickers or extra_tickers:
+        problems = []
+        if missing_tickers:
+            problems.append("missing from the matrix: " + ", ".join(missing_tickers))
+        if extra_tickers:
+            problems.append("absent from the universe: " + ", ".join(extra_tickers))
+        return PipelineFailure(
+            status="DATA_INSUFFICIENT",
+            diagnostics=(
+                Diagnostic(
+                    code=ErrorCode.CORRELATION_UNIVERSE_MISMATCH,
+                    message=(
+                        "market_data: correlation_matrix_90d.tickers does not "
+                        "match the universe; " + "; ".join(problems)
+                    ),
+                    field_path="correlation_matrix_90d.tickers",
+                ),
+            ),
+        )
+
+    positions = {ticker: index for index, ticker in enumerate(matrix.tickers)}
+    order = np.asarray([positions[ticker] for ticker in tickers], dtype=np.intp)
+    ordered = matrix.values[np.ix_(order, order)]
 
     # Only known volatilities enter the mapping, so a ticker missing from it is
     # exactly a ticker with no supplied volatility.
@@ -167,7 +204,7 @@ def build_covariance(
         for asset in assets
         if asset.volatility_annual is not None
     }
-    missing = [ticker for ticker in matrix.tickers if ticker not in volatility]
+    missing = [ticker for ticker in tickers if ticker not in volatility]
     if missing:
         return PipelineFailure(
             status="DATA_INSUFFICIENT",
@@ -185,18 +222,18 @@ def build_covariance(
         )
 
     scales = np.asarray(
-        [volatility[ticker] for ticker in matrix.tickers],
+        [volatility[ticker] for ticker in tickers],
         dtype=np.float64,
     )
-    values = matrix.values * np.outer(scales, scales)
+    values = ordered * np.outer(scales, scales)
 
     eigenvalues = np.linalg.eigvalsh(values)
     min_eigenvalue = float(eigenvalues.min())
     max_eigenvalue = float(eigenvalues.max())
-    size = len(matrix.tickers)
+    size = len(tickers)
     if size > 1:
         upper = np.triu_indices(size, k=1)
-        max_off_diagonal = float(np.abs(matrix.values[upper]).max())
+        max_off_diagonal = float(np.abs(ordered[upper]).max())
     else:
         max_off_diagonal = 0.0
 
@@ -211,4 +248,4 @@ def build_covariance(
         ),
         max_off_diagonal_correlation=max_off_diagonal,
     )
-    return CovarianceResult(values=values, report=report)
+    return CovarianceResult(tickers=tuple(tickers), values=values, report=report)

@@ -55,7 +55,7 @@ Required: schema version, timestamp, HKD base currency, cash, and positions. Opt
 
 Schema source: `schemas/market_data.schema.json`. See §3.5 and §3.6 for cross-field and timestamp semantics.
 
-Required: for every asset a price, a beta, a sector, and a board lot size, plus the 90-day correlation matrix. Optional: expected returns, volatilities, liquidity, factors, share increments, and simple daily returns. Conditional: volatility-based metrics require aligned annual volatilities; Sortino ratio and historical drawdown estimation require a sufficiently aligned simple-return series. A correlation matrix alone is not enough to calculate volatility, tracking error, Sortino ratio, or maximum drawdown.
+Required: for every asset a price, a beta, a sector, and a board lot size, plus the 90-day correlation matrix. `correlation_matrix_90d.tickers` must name exactly the universe — no ticker missing, none extra — or the request is `DATA_INSUFFICIENT`; matrix order is free, because rows are realigned to the universe. Optional: expected returns, volatilities, liquidity, factors, share increments, and simple daily returns. Conditional: volatility-based metrics require aligned annual volatilities; Sortino ratio and historical drawdown estimation require a sufficiently aligned simple-return series. A correlation matrix alone is not enough to calculate volatility, tracking error, Sortino ratio, or maximum drawdown.
 
 ### 3.3 `user_objective`
 
