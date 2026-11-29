@@ -408,6 +408,25 @@ _TARGET_RETURN = re.compile(
     re.IGNORECASE,
 )
 
+# Wording that must be refused before any template runs. A preference is not a
+# limit, a vague quantity has no value to read, and a bare "$" does not say which
+# currency: in each case the honest answer is a rejection, never an inferred
+# number, because a guessed limit is indistinguishable from a stated one in the
+# response.
+_PREFERENCE_MARKERS = re.compile(
+    r"\b(?:prefer(?:ably|red|s)?|ideally|if\s+possible|try(?:ing)?\s+to"
+    r"|would\s+like)\b",
+    re.IGNORECASE,
+)
+_VAGUE_MARKERS = re.compile(
+    r"\b(?:a\s+little|a\s+bit|somewhat|roughly|about|approximately|around"
+    r"|reasonable|more\s+or\s+less)\b",
+    re.IGNORECASE,
+)
+_RISK_WORD = re.compile(r"\brisk(?:y|ier)?\b", re.IGNORECASE)
+_VOLATILITY_WORD = re.compile(r"\bvolatility\b", re.IGNORECASE)
+_BARE_DOLLAR = re.compile(r"(?<!HK)\$", re.IGNORECASE)
+
 
 @dataclass(frozen=True)
 class _Parsed:
@@ -431,6 +450,47 @@ def _unsupported(clause: str, detail: str) -> Diagnostic:
         message=f"user_objective: {detail}: {clause!r}",
         field_path="text",
     )
+
+
+def _ambiguous(clause: str, detail: str) -> Diagnostic:
+    return Diagnostic(
+        code=ErrorCode.AMBIGUOUS_PHRASE,
+        message=f"user_objective: {detail}: {clause!r}",
+        field_path="text",
+    )
+
+
+def _reject_unparsable_wording(clause: str) -> Diagnostic | None:
+    """Refuse wording that names no measurable limit, before any guessing.
+
+    The checks are ordered by how specific the diagnosis is: a preference keeps
+    its dedicated code even when the same clause also reads vaguely, and "risk"
+    is explained as an unnamed quantity rather than as a vague word.
+    """
+
+    if _PREFERENCE_MARKERS.search(clause):
+        return Diagnostic(
+            code=ErrorCode.SOFT_CONSTRAINT_UNSUPPORTED,
+            message=(
+                "user_objective: the text states a preference rather than a "
+                f"hard limit: {clause!r}"
+            ),
+            field_path="text",
+        )
+    if _BARE_DOLLAR.search(clause):
+        return _ambiguous(
+            clause,
+            "a bare '$' does not name a currency; write HKD or HK$",
+        )
+    if _RISK_WORD.search(clause) and not _VOLATILITY_WORD.search(clause):
+        return _ambiguous(
+            clause,
+            "'risk' does not name a measurable quantity; state a limit on "
+            "volatility",
+        )
+    if _VAGUE_MARKERS.search(clause):
+        return _ambiguous(clause, "the text states no measurable limit")
+    return None
 
 
 def _resolve_target(
@@ -539,6 +599,15 @@ def _from_match(
         target, target_kind = resolved
         low = _to_fraction(match["low"])
         high = _to_fraction(match["high"])
+        if low >= high:
+            return Diagnostic(
+                code=ErrorCode.MALFORMED_RANGE,
+                message=(
+                    "user_objective: the range must run from a lower to a higher "
+                    f"bound, not {low} to {high}: {clause!r}"
+                ),
+                field_path="text",
+            )
         lower = _position_or_sector(target, target_kind, "MIN", low)
         upper = _position_or_sector(target, target_kind, "MAX", high)
         return None, (lower, upper)
@@ -630,6 +699,10 @@ def _parse_clause(
     tickers: Collection[str],
 ) -> tuple[ObjectiveType | None, tuple[_Parsed, ...]] | Diagnostic:
     """Return the objective or constraints a single clause states."""
+
+    wording = _reject_unparsable_wording(clause)
+    if wording is not None:
+        return wording
 
     for template in _TEMPLATES:
         match = template.pattern.fullmatch(clause)
