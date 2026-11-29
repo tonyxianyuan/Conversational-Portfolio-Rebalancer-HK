@@ -7,19 +7,19 @@ Question                        Rule
 ==============================  =============================================
 Universe                        every ``market_data.assets`` ticker, sorted
                                 alphabetically.
+Sector of a ticker              ``market_data.assets[].sector``, for the whole
+                                universe, held or not.
 Holding outside the universe    already rejected by boundary validation; this
                                 module only asserts the invariant.
 Benchmark weight on a ticker    ``INPUT_ERROR`` / ``BENCHMARK_UNKNOWN_TICKER``.
 outside the universe
 Benchmark weight sum above      ``INPUT_ERROR`` /
 ``1 + weight_sum``              ``BENCHMARK_WEIGHT_SUM_INVALID``.
-Benchmark sector rows           only benchmark tickers that map to a portfolio
-                                ``sector`` take part. If any does not map, the
-                                comparison is skipped with
-                                ``BENCHMARK_SECTOR_UNRECONCILED``; if all map
-                                and a sector differs by more than the
-                                ``constraint`` tolerance, ``INPUT_ERROR`` /
-                                ``BENCHMARK_SECTOR_MISMATCH``.
+Benchmark sector rows           every asset carries a ``sector``, so the
+                                benchmark weights and the benchmark sector rows
+                                are always comparable; a sector that differs by
+                                more than the ``constraint`` tolerance is
+                                ``INPUT_ERROR`` / ``BENCHMARK_SECTOR_MISMATCH``.
 ==============================  =============================================
 
 Each entry point returns either its value or ``PipelineFailure``. No function
@@ -28,7 +28,7 @@ mapping belongs to the response contract, not to normalization.
 """
 
 from collections.abc import Mapping
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from datetime import datetime
 from decimal import Decimal
 
@@ -56,7 +56,6 @@ class Universe:
     tickers: tuple[str, ...]
     sector_by_ticker: Mapping[str, str]
     benchmark_weights: Mapping[str, Decimal] | None
-    warnings: tuple[Diagnostic, ...] = field(default=())
 
 
 @dataclass(frozen=True)
@@ -111,23 +110,10 @@ def _reconcile_sectors(
     weights: Mapping[str, Decimal],
     sector_by_ticker: Mapping[str, str],
     tolerance: Decimal,
-) -> PipelineFailure | tuple[Diagnostic, ...]:
+) -> PipelineFailure | None:
     exposures = benchmark.sector_exposures
     if exposures is None:
-        return ()
-
-    if any(ticker not in sector_by_ticker for ticker in weights):
-        return (
-            Diagnostic(
-                code=ErrorCode.BENCHMARK_SECTOR_UNRECONCILED,
-                message=(
-                    "portfolio_state: benchmark sector exposures cannot be "
-                    "reconciled because a benchmark holding has no portfolio "
-                    "sector mapping; both views are kept as supplied"
-                ),
-                field_path="benchmark.sector_exposures",
-            ),
-        )
+        return None
 
     derived: dict[str, Decimal] = {}
     for ticker, weight in weights.items():
@@ -142,7 +128,7 @@ def _reconcile_sectors(
         > tolerance
     ]
     if not mismatches:
-        return ()
+        return None
 
     return PipelineFailure(
         status="INPUT_ERROR",
@@ -217,20 +203,19 @@ def build_universe(validated: ValidatedInputs) -> Universe | PipelineFailure:
             ),
         )
 
-    reconciled = _reconcile_sectors(
+    mismatch = _reconcile_sectors(
         benchmark,
         weights,
         sector_by_ticker,
         to_decimal(tolerances.constraint),
     )
-    if isinstance(reconciled, PipelineFailure):
-        return reconciled
+    if mismatch is not None:
+        return mismatch
 
     return Universe(
         tickers=tickers,
         sector_by_ticker=sector_by_ticker,
         benchmark_weights=weights,
-        warnings=reconciled,
     )
 
 
@@ -503,7 +488,6 @@ def normalize(
         return freshness
 
     warnings = [
-        *universe_result.warnings,
         *freshness,
         *reconcile_reported_weights(portfolio_result, validated),
     ]

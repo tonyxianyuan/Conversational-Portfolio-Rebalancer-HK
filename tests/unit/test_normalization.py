@@ -68,7 +68,6 @@ def test_universe_is_sorted_and_carries_the_benchmark() -> None:
         "CCC": Decimal("0.25"),
     }
     assert universe.sector_by_ticker["BBB"] == "Health Care"
-    assert universe.warnings == ()
 
 
 def test_benchmark_weight_on_an_unknown_ticker_is_rejected() -> None:
@@ -267,3 +266,16 @@ def test_matching_reported_weights_are_silent() -> None:
     portfolio = portfolio_for(portfolio_state)
 
     assert reconcile_reported_weights(portfolio, validated_inputs) == ()
+
+
+def test_every_universe_asset_is_classified_even_when_not_held() -> None:
+    # Hold AAA only: the universe still classifies BBB and CCC, which is what
+    # lets a sector limit apply to a ticker the portfolio does not own yet.
+    portfolio = document("portfolio_state.json")
+    portfolio["positions"] = [portfolio["positions"][0]]
+
+    universe = as_universe(build_universe(validated(portfolio)))
+
+    assert universe.tickers == ("AAA", "BBB", "CCC")
+    assert len(universe.sector_by_ticker) == 3
+    assert universe.sector_by_ticker["CCC"] == "Financials"
