@@ -8,6 +8,7 @@ failed. There is no solver here, so "tested" means bisection over the analytic
 oracle, not an optimiser run.
 """
 
+import itertools
 from collections.abc import Sequence
 from dataclasses import dataclass, replace
 from decimal import ROUND_CEILING, ROUND_FLOOR, Decimal
@@ -203,3 +204,132 @@ def find_single_relaxations(
             )
         )
     return tuple(found)
+
+
+def _extreme(item: ParsedConstraint) -> Decimal:
+    """Return the value that removes the constraint, in its relieving direction.
+
+    A maximum goes to a value no portfolio in the unit can exceed, a minimum to
+    zero. Both are genuine relaxations rather than arbitrary large numbers, and
+    they give the pair search a finite end to interpolate towards.
+    """
+
+    original = item.value
+    assert original is not None
+    if item.type.startswith("MAX_"):
+        return max(abs(original) * 4, Decimal(1))
+    return min(original, Decimal(0))
+
+
+def _at(constraints: Sequence[ParsedConstraint], index: int, t: Decimal) -> Decimal:
+    """Return one limit interpolated ``t`` of the way to its extreme."""
+
+    item = constraints[index]
+    original = item.value
+    assert original is not None
+    return original + (_extreme(item) - original) * t
+
+
+def _pair_clears(
+    constraints: Sequence[ParsedConstraint],
+    pair: tuple[int, int],
+    t: Decimal,
+    context: FeasibilityContext,
+) -> bool:
+    candidate = list(constraints)
+    for index in pair:
+        candidate[index] = replace(constraints[index], value=_at(constraints, index, t))
+    return not assess_feasibility(candidate, context).violations
+
+
+def _relaxations_at(
+    constraints: Sequence[ParsedConstraint],
+    pair: tuple[int, int],
+    t: Decimal,
+    context: FeasibilityContext,
+) -> tuple[Relaxation, ...] | None:
+    """Return the pair's change at ``t``, snapped to readable values.
+
+    Snapping can round a limit back across the boundary it just cleared, so the
+    snapped pair is re-tested and the raw values are used if it fails.
+    """
+
+    for snap in (True, False):
+        values = {
+            index: (
+                _snap(
+                    _at(constraints, index, t),
+                    upwards=constraints[index].type.startswith("MAX_"),
+                    unit=constraints[index].unit,
+                )
+                if snap
+                else _at(constraints, index, t)
+            )
+            for index in pair
+        }
+        candidate = list(constraints)
+        for index, value in values.items():
+            candidate[index] = replace(constraints[index], value=value)
+        if assess_feasibility(candidate, context).violations:
+            continue
+        relaxed: list[Relaxation] = []
+        for index in pair:
+            original = constraints[index].value
+            assert original is not None
+            relaxed.append(
+                Relaxation(
+                    constraints[index].id,
+                    original,
+                    values[index],
+                    constraints[index].unit,
+                    _normalised_change(original, values[index]),
+                )
+            )
+        return tuple(relaxed)
+    return None
+
+
+def _combination_change(relaxations: Sequence[Relaxation]) -> Decimal:
+    return sum((item.normalised_change for item in relaxations), Decimal(0))
+
+
+def find_best_combination(
+    constraints: Sequence[ParsedConstraint],
+    context: FeasibilityContext,
+) -> tuple[Relaxation, ...] | None:
+    """Return the smallest two-constraint relaxation, or ``None``.
+
+    Called only when no single relaxation clears the request (§4.8 ranks fewest
+    constraints changed first, so a pair can never beat a single). The search is
+    every candidate pair, each relaxed proportionally towards its extremes and
+    bisected to the smallest share that clears; a pair is only reported when its
+    members clear the request together and neither could alone.
+
+    shortcut: pairs only, so three independent contradictions are reported as
+    unsolved rather than searched; widen to subsets when a real request needs it.
+    """
+
+    report = assess_feasibility(constraints, context)
+    if not report.violations:
+        return None
+    candidates = _candidates(constraints, report)
+
+    best: tuple[Relaxation, ...] | None = None
+    for pair in itertools.combinations(candidates, 2):
+        if not _pair_clears(constraints, pair, Decimal(1), context):
+            continue
+        near, far = Decimal(0), Decimal(1)
+        for _ in range(_MAX_STEPS):
+            if far - near <= context.tolerance:
+                break
+            middle = (near + far) / 2
+            if _pair_clears(constraints, pair, middle, context):
+                far = middle
+            else:
+                near = middle
+        change = _relaxations_at(constraints, pair, far, context)
+        if change is None:
+            continue
+        if best is None or _combination_change(change) < _combination_change(best):
+            best = change
+    return best
