@@ -34,10 +34,14 @@ from portfolio_rebalancer.constraint_rules import (
 from portfolio_rebalancer.models import (
     ConstraintUnit,
     Diagnostic,
+    ExclusionConstraint,
     NumericConstraintType,
     ObjectiveType,
     PipelineFailure,
+    StructuredConstraint,
+    UserObjective,
 )
+from portfolio_rebalancer.money import to_decimal
 
 ConstraintType = NumericConstraintType | Literal["EXCLUDE_TICKER"]
 
@@ -745,3 +749,110 @@ def parse_objective_text(
         objective_type=objective,
         constraints=tuple(constraints),
     )
+
+
+# ---------------------------------------------------------------------------
+# Text <-> structured agreement (``Agent.md`` §3.3/§3.5)
+# ---------------------------------------------------------------------------
+
+# A constraint is compared on its canonical form only; ``id`` and ``source_text``
+# are bookkeeping, not statements, so they are deliberately excluded.
+CanonicalForm = tuple[str, str | None, Decimal | None, str | None]
+
+
+def _text_form(item: ParsedConstraint) -> CanonicalForm:
+    return (
+        item.type,
+        item.target,
+        item.value,
+        None if item.unit is None else item.unit.value,
+    )
+
+
+def _structured_form(item: StructuredConstraint) -> CanonicalForm:
+    if isinstance(item, ExclusionConstraint):
+        return ("EXCLUDE_TICKER", item.target, None, None)
+    return (item.type, item.target, to_decimal(item.value), item.unit.value)
+
+
+def _describe(form: CanonicalForm) -> str:
+    constraint_type, target, value, unit = form
+    parts = [constraint_type]
+    for part in (target, value, unit):
+        if part is not None:
+            parts.append(str(part))
+    return " ".join(parts)
+
+
+def check_text_agreement(
+    parsed: ParsedObjective,
+    objective: UserObjective,
+) -> PipelineFailure | None:
+    """Reject a document whose text and structured constraints disagree.
+
+    Comparison runs only when both channels state something: a caller who sends
+    structured constraints with prose that states no limit has not contradicted
+    itself, and the same holds for prose alone. When both are present the two
+    sets must match exactly, because a structured value that quietly overrides
+    the prose would let the client read one limit and receive another.
+    """
+
+    problems: list[Diagnostic] = []
+
+    structured = objective.structured_constraints or []
+    stated_objective = objective.objective_type
+    if (
+        parsed.objective_type is not None
+        and stated_objective is not None
+        and parsed.objective_type is not stated_objective
+    ):
+        problems.append(
+            Diagnostic(
+                code=ErrorCode.CONSTRAINT_TEXT_MISMATCH,
+                message=(
+                    "user_objective: the text states objective "
+                    f"{parsed.objective_type} but objective_type is "
+                    f"{stated_objective}"
+                ),
+                field_path="objective_type",
+            )
+        )
+
+    if parsed.constraints and structured:
+        text_forms = {_text_form(entry) for entry in parsed.constraints}
+        structured_forms = {_structured_form(entry) for entry in structured}
+
+        for index, structured_entry in enumerate(structured):
+            form = _structured_form(structured_entry)
+            if form not in text_forms:
+                problems.append(
+                    Diagnostic(
+                        code=ErrorCode.CONSTRAINT_TEXT_MISMATCH,
+                        message=(
+                            f"user_objective: structured_constraints[{index}] "
+                            f"({_describe(form)}) is not stated in the text"
+                        ),
+                        field_path=f"structured_constraints[{index}]",
+                    )
+                )
+
+        reported: set[str] = set()
+        for text_entry in parsed.constraints:
+            if _text_form(text_entry) in structured_forms or text_entry.id in reported:
+                continue
+            reported.add(text_entry.id)
+            problems.append(
+                Diagnostic(
+                    code=ErrorCode.CONSTRAINT_TEXT_MISMATCH,
+                    message=(
+                        f"user_objective: text constraint {text_entry.id} "
+                        f"({_describe(_text_form(text_entry))}) is not stated in "
+                        "structured_constraints"
+                    ),
+                    field_path="text",
+                )
+            )
+
+    if not problems:
+        return None
+    return PipelineFailure(status="INPUT_ERROR", diagnostics=tuple(problems))

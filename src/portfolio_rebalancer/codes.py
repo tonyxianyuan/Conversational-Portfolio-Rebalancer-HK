@@ -44,6 +44,7 @@ class ErrorCode(StrEnum):
     # Objective-text parsing (Agent.md §3.5).
     UNSUPPORTED_PHRASE = "UNSUPPORTED_PHRASE"
     AMBIGUOUS_PHRASE = "AMBIGUOUS_PHRASE"
+    CONSTRAINT_TEXT_MISMATCH = "CONSTRAINT_TEXT_MISMATCH"
 
     # Freshness and reconciliation (normalization stage).
     INVALID_CLOCK = "INVALID_CLOCK"
