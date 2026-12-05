@@ -443,10 +443,11 @@ def solve(
         # them, so nothing is substituted for a missing value.
         frontier.min_volatility()
         weights = np.asarray(frontier.weights, dtype=np.float64)
-    except Exception as error:  # noqa: BLE001
+    except Exception as error:
         # One boundary, several error types: pypfopt raises OptimizationError or
         # InstantiationError, cvxpy raises SolverError, numpy raises ValueError,
-        # and which one depends on the solver. §4.0 rule 5 makes them one status.
+        # and which one depends on the solver. §4.0 rule 5 makes them one status,
+        # so a narrower clause here would let a real failure escape the contract.
         return _solver_failure(
             f"the {config.solver} solver reported {type(error).__name__}; "
             "no weights were produced"
