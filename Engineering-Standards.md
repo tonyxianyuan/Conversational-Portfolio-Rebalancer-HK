@@ -121,7 +121,7 @@ Diagnostic `code` values are a closed set, defined by `portfolio_rebalancer.code
 | Transport | `INVALID_JSON`, `INVALID_JSON_DOCUMENT`, `FILE_READ_ERROR`, `INPUT_TOO_LARGE` |
 | Boundary rules | `SOFT_CONSTRAINT_UNSUPPORTED`, `INVALID_CONSTRAINT_SHAPE`, `DUPLICATE_TICKER`, `UNKNOWN_TICKER`, `CONSTRAINT_SELF_CONTRADICTION` |
 | Objective-text parsing | `UNSUPPORTED_PHRASE`, `AMBIGUOUS_PHRASE`, `CONSTRAINT_TEXT_MISMATCH`, `MALFORMED_RANGE` |
-| Feasibility | `CONSTRAINTS_INFEASIBLE`, `MISSING_BENCHMARK`, `MISSING_FACTOR_EXPOSURE` |
+| Feasibility and data availability | `CONSTRAINTS_INFEASIBLE`, `MISSING_BENCHMARK`, `MISSING_FACTOR_EXPOSURE`, `MISSING_VOLATILITY`, `MISSING_EXPECTED_RETURN` |
 | Contract and lifecycle | `CONTRACT_SCHEMA_ERROR`, `OUTPUT_VALIDATION_FAILED`, `PHASE1_PLACEHOLDER` |
 
 The two contract codes are not interchangeable. `OUTPUT_VALIDATION_FAILED` means an assembled response did not satisfy the published contract, which is a bug in our own code. `CONTRACT_SCHEMA_ERROR` means a schema file could not be read or compiled, which is a broken deployment rather than a broken calculation. Reporting one as the other sends the reader to the wrong layer.

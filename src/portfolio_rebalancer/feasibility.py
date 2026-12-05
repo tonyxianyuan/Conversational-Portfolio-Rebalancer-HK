@@ -714,10 +714,16 @@ def _position_bounds(
     return floors, caps
 
 
-def _box(
+def position_box(
     constraints: Sequence[ParsedConstraint],
 ) -> tuple[dict[str, Decimal], dict[str, Decimal]]:
-    """Return the binding position floor and cap per ticker."""
+    """Return the binding position floor and cap per ticker.
+
+    ``position_box`` and :func:`cash_box` are the two halves of one projection,
+    and the optimizer builds its bounds from them rather than re-deriving them:
+    a second reading of the same constraints is how an exclusion would become
+    ``[0, 0]`` in one stage and an unbounded name in the next.
+    """
 
     floors, caps = _position_bounds(constraints)
     return (
@@ -774,7 +780,7 @@ def _extreme_exposure(
     return total
 
 
-def _cash_bounds(constraints: Sequence[ParsedConstraint]) -> tuple[Decimal, Decimal]:
+def cash_box(constraints: Sequence[ParsedConstraint]) -> tuple[Decimal, Decimal]:
     """Return the cash floor and cap, defaulting to the unit interval."""
 
     floor = _scalar(constraints, "MIN_CASH_WEIGHT", tightest="max")
@@ -875,8 +881,8 @@ def check_risk_bounds(
     """
 
     tolerance = context.tolerance
-    cash_floor, cash_cap = _cash_bounds(constraints)
-    floors, caps = _box(constraints)
+    cash_floor, cash_cap = cash_box(constraints)
+    floors, caps = position_box(constraints)
     violations: list[Violation] = []
     unknowns: list[Diagnostic] = []
 

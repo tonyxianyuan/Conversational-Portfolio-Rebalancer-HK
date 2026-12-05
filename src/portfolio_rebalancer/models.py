@@ -85,7 +85,12 @@ class Diagnostic:
     field_path: str | None
 
 
-PipelineStatus = Literal["INPUT_ERROR", "DATA_INSUFFICIENT", "NUMERICAL_ERROR"]
+PipelineStatus = Literal[
+    "INPUT_ERROR",
+    "INFEASIBLE",
+    "DATA_INSUFFICIENT",
+    "NUMERICAL_ERROR",
+]
 
 
 @dataclass(frozen=True)
