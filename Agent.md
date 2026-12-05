@@ -347,6 +347,8 @@ Required data by objective (in addition to prices):
 | TARGET_RETURN | `expected_return_annual` and at least one `MIN_EXPECTED_RETURN` constraint | `DATA_INSUFFICIENT` |
 | MINIMIZE_TURNOVER | prices and holdings only | — |
 
+**What the objective allocates.** The optimizer chooses weights for the whole budget, cash included, and the cash leg carries zero return and zero variance. Cash is therefore bounded only by `MIN_CASH_WEIGHT` and `MAX_CASH_WEIGHT`. An unbounded cash leg gives `MINIMIZE_VOLATILITY` its literal answer — the riskless leg is the only zero-variance item, so it absorbs the portfolio — and a client who wants to stay invested says so with a cash cap. No stage assumes full investment on the client's behalf, because assuming it would be an unstated preference.
+
 ## 5. Formatting and Stable-Ordering Conventions
 
 - **Percentages and weights:** JSON decimal fractions; `0.10` means 10%. Deltas are signed fractions, not percentage points. Weights serialize half-even to `weight_decimals`; the §5.1 budget identity is verified against `numerical_tolerances.weight_sum`, so the direction of a rounding tie can never change a compliance verdict.
