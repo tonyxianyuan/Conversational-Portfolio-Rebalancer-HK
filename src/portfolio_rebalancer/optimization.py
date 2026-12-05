@@ -29,7 +29,7 @@ Sum-to-one                      the box must be able to hold the whole budget
 ==============================  =============================================
 """
 
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from decimal import Decimal
 
@@ -43,8 +43,10 @@ from portfolio_rebalancer.models import (
     Asset,
     Diagnostic,
     ObjectiveType,
+    Optimization,
     PipelineFailure,
     PipelineStatus,
+    Solver,
 )
 from portfolio_rebalancer.normalization import NormalizedState
 from portfolio_rebalancer.numerical import CovarianceResult
@@ -326,3 +328,141 @@ def build_problem(
     if failure is not None:
         return failure
     return problem
+
+
+# The iteration-limit keyword each solver accepts, measured against cvxpy 1.9.3:
+# CLARABEL and OSQP take ``max_iter``, SCS takes ``max_iters``, and HIGHS and
+# SCIPY have no such option at all. Guessing one produces a solver error at the
+# wrong layer, so a request that sets a limit for a solver without one is
+# refused before anything is built.
+_ITERATION_LIMIT_OPTION: Mapping[Solver, str | None] = {
+    Solver.CLARABEL: "max_iter",
+    Solver.OSQP: "max_iter",
+    Solver.SCS: "max_iters",
+    Solver.HIGHS: None,
+    Solver.SCIPY: None,
+}
+
+
+@dataclass(frozen=True)
+class ContinuousSolution:
+    """Target weights in universe order, and the cash leg they leave behind."""
+
+    objective: ObjectiveType
+    tickers: tuple[str, ...]
+    weights: NDArray[np.float64]
+    cash_weight: float
+    solver: str
+    method: str
+
+
+def _solver_failure(message: str) -> PipelineFailure:
+    """Return §4.0 rule 5: the data was complete, the solver gave no answer."""
+
+    return _failure(
+        ErrorCode.OPTIMIZATION_FAILED,
+        "OPTIMIZATION_FAILED",
+        message,
+        None,
+    )
+
+
+def _extended(
+    problem: OptimizationProblem,
+) -> tuple[NDArray[np.float64], NDArray[np.float64], list[tuple[float, float]]]:
+    """Append the cash leg to the arrays and to the bounds.
+
+    Cash is the last entry everywhere and the only place it is added, because a
+    sentinel ticker name would collide with a real one: ``CASH`` is a legal
+    ticker in this market.
+    """
+
+    size = len(problem.tickers)
+    expected = np.zeros(size + 1)
+    if problem.expected_returns is not None:
+        expected[:size] = problem.expected_returns
+    covariance = np.zeros((size + 1, size + 1))
+    if problem.covariance is not None:
+        covariance[:size, :size] = problem.covariance
+    bounds = [
+        (float(low), float(high))
+        for low, high in zip(problem.lower, problem.upper, strict=True)
+    ]
+    return expected, covariance, [*bounds, (problem.cash.floor, problem.cash.cap)]
+
+
+def solve(
+    problem: OptimizationProblem,
+    config: Optimization,
+) -> ContinuousSolution | PipelineFailure:
+    """Solve the continuous program: the one entry point that touches a solver.
+
+    Every library type stays inside this function's body, so replacing the
+    backend is a change here and nowhere else. A solver that raises, refuses the
+    problem, or cannot take the configured iteration limit comes back as
+    ``OPTIMIZATION_FAILED``, never as a partly solved weight vector.
+    """
+
+    if problem.objective is not ObjectiveType.MINIMIZE_VOLATILITY:
+        return _solver_failure(
+            f"the {problem.objective} objective has no solver path in this "
+            "adapter; only MINIMIZE_VOLATILITY is wired"
+        )
+
+    limit_option = _ITERATION_LIMIT_OPTION[config.solver]
+    if config.max_iterations is not None and limit_option is None:
+        return _solver_failure(
+            f"the {config.solver} solver accepts no iteration limit, so "
+            "max_iterations cannot be honoured; use CLARABEL, OSQP, or SCS"
+        )
+
+    expected, covariance, bounds = _extended(problem)
+    solver_options = (
+        {}
+        if config.max_iterations is None or limit_option is None
+        else {limit_option: config.max_iterations}
+    )
+    size = len(problem.tickers)
+
+    # Imported here, not at module scope: the problem types are used by stages
+    # and tests that never solve anything, and cvxpy is the most expensive
+    # import in the dependency set. The library ships no type information, which
+    # is one more reason nothing of it appears in a signature above.
+    from pypfopt import EfficientFrontier  # type: ignore[import-untyped]
+
+    try:
+        frontier = EfficientFrontier(
+            expected,
+            covariance,
+            weight_bounds=bounds,
+            solver=str(config.solver),
+            solver_options=solver_options,
+        )
+        # ``min_volatility`` reads only the covariance; the expected returns are
+        # zeros when the objective has not required them, and no decision reads
+        # them, so nothing is substituted for a missing value.
+        frontier.min_volatility()
+        weights = np.asarray(frontier.weights, dtype=np.float64)
+    except Exception as error:  # noqa: BLE001
+        # One boundary, several error types: pypfopt raises OptimizationError or
+        # InstantiationError, cvxpy raises SolverError, numpy raises ValueError,
+        # and which one depends on the solver. §4.0 rule 5 makes them one status.
+        return _solver_failure(
+            f"the {config.solver} solver reported {type(error).__name__}; "
+            "no weights were produced"
+        )
+
+    if weights.shape != (size + 1,):
+        return _solver_failure(
+            f"the solver returned {weights.shape[0]} weights for {size} assets "
+            "and one cash leg"
+        )
+
+    return ContinuousSolution(
+        objective=problem.objective,
+        tickers=problem.tickers,
+        weights=weights[:size],
+        cash_weight=float(weights[size]),
+        solver=str(config.solver),
+        method="min_volatility",
+    )

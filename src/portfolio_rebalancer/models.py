@@ -89,6 +89,7 @@ PipelineStatus = Literal[
     "INPUT_ERROR",
     "INFEASIBLE",
     "DATA_INSUFFICIENT",
+    "OPTIMIZATION_FAILED",
     "NUMERICAL_ERROR",
 ]
 
