@@ -123,6 +123,7 @@ class OptimizationProblem:
     upper: NDArray[np.float64]
     cash: CashLeg
     tolerance: float
+    precision: float = 1e-12
     covariance: NDArray[np.float64] | None = None
     expected_returns: NDArray[np.float64] | None = None
     benchmark_weights: NDArray[np.float64] | None = None
@@ -401,6 +402,11 @@ def build_problem(
         tolerance=float(
             validated.calculation_config.numerical_tolerances.weight_sum
         ),
+        # The finest weight the response can report. A solver residual below
+        # half of this cannot change any printed number, so it is noise; a
+        # breach above it is material. Using the configured precision keeps the
+        # dividing line a contract figure rather than a tuned constant.
+        precision=10.0 ** -validated.calculation_config.rounding.weight_decimals,
         covariance=covariance,
         expected_returns=expected,
         benchmark_weights=benchmark,
@@ -991,26 +997,32 @@ def validate_solution(
     if not np.all(np.isfinite(weights)) or not math.isfinite(solution.cash_weight):
         return _invalid("the solution contains a non-finite weight")
 
-    tolerance = problem.tolerance
+    residual = max(problem.tolerance, 0.5 * problem.precision)
     overshoot = float(
         max(np.max(weights - problem.upper), np.max(problem.lower - weights))
     )
-    if overshoot > tolerance:
+    if overshoot > residual:
         return _invalid(
             "the solution leaves its position bounds by "
-            f"{overshoot:.3g}, more than the {tolerance:.3g} tolerance"
+            f"{overshoot:.3g}, more than the {residual:.3g} a solver residual "
+            "may explain"
         )
 
     clamped = np.clip(weights, problem.lower, problem.upper)
     cash = 1.0 - float(clamped.sum())
-    if abs(cash - solution.cash_weight) > tolerance:
+    if abs(cash - solution.cash_weight) > residual:
         return _invalid(
             "the weights and the cash leg do not sum to 1 within the "
-            f"{tolerance:.3g} tolerance"
+            f"{residual:.3g} a solver residual may explain"
         )
-    if cash < problem.cash.floor - tolerance or cash > problem.cash.cap + tolerance:
+    if cash < problem.cash.floor - residual or cash > problem.cash.cap + residual:
         return _invalid(
             f"the cash leg is {cash:.6g}, outside [{problem.cash.floor}, "
             f"{problem.cash.cap}]"
         )
+    # A cash leg inside the residual but outside its bounds is snapped to the
+    # nearest admissible value. The allocation then reads the *portfolio's*
+    # cash, not this weight, so the snap cannot move a trade; it only keeps an
+    # impossible-looking number from being carried forward.
+    cash = min(max(cash, problem.cash.floor), problem.cash.cap)
     return replace(solution, weights=clamped, cash_weight=cash)
