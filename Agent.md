@@ -287,6 +287,8 @@ No `estimated_tax_*` field is produced and no tax amount is reported as zero. `c
 
 For a maximum constraint, `buffer = limit - post_trade_value`; for a minimum, `buffer = post_trade_value - limit`. A satisfied numeric constraint has a nonnegative buffer after applying only the documented numerical tolerance. `OK` requires every hard constraint to be `PASS`; `UNKNOWN` cannot be treated as compliance.
 
+A check that fails after rounding is not immediately a verdict. One bounded repair attempt asks for a marginally less demanding target — a failing maximum is tightened by the amount the rounded book overshot it — and rechecks; if that does not clear every check, the response is `INFEASIBLE` with an empty `proposed_trades` and a §4.8 proposal naming the value the rounded book actually reached. Tightening is not relaxing: the stated limit is still the limit, nothing the user forbade is admitted, and no approval is implied. A check whose data is absent at this stage is `UNKNOWN`, which §4.0 rule 3 turns into `DATA_INSUFFICIENT`.
+
 ### 4.7 Execution Notes
 
 `execution_notes` contains:
@@ -326,7 +328,7 @@ The relaxation search is deterministic and normalized:
 
 Determining which failure status to return follows one fixed priority order, applied top-to-bottom; the first matching rule wins. No module may choose a different order.
 
-1. Invalid, ambiguous, unsupported, or self-contradictory input → `INPUT_ERROR`.
+1. Invalid, ambiguous, unsupported, or self-contradictory input → `INPUT_ERROR`. This includes an objective stated two ways that disagree: `objective_type` and the objective text must name the same objective, and a request that states none is refused rather than guessed.
 2. Hard constraints that are mutually contradictory under the available data → `INFEASIBLE` (with a relaxation proposal).
 3. Any hard constraint that cannot be evaluated (`UNKNOWN`) → `DATA_INSUFFICIENT`, and `proposed_trades` must be empty (must not present as `OK`).
 4. Missing data required by the objective per the table below → `DATA_INSUFFICIENT`.
