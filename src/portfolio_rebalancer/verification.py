@@ -22,7 +22,7 @@ import numpy as np
 
 from portfolio_rebalancer.codes import ErrorCode
 from portfolio_rebalancer.constraints import ParsedConstraint, canonical_id_key
-from portfolio_rebalancer.discrete import RoundedPortfolio, Trade
+from portfolio_rebalancer.discrete import RoundedPortfolio, Trade, trade_fee
 from portfolio_rebalancer.models import (
     ConstraintUnit,
     CostLot,
@@ -73,11 +73,11 @@ _LABELS = {
 }
 
 
-def _quantum(unit: ConstraintUnit | None) -> Decimal:
+def _quantum(unit: ConstraintUnit | None, weight_quantum: Decimal) -> Decimal:
     """Return the smallest change a limit in this unit can express.
 
     A trade count is whole, an HKD limit has cents, and a weight has the
-    reporting precision of a weight. A tightening or a proposal that cannot be
+    configured reporting precision. A tightening or a proposal that cannot be
     written down in its own unit is not usable by the caller who has to retype
     it, so every adjusted limit moves by at least one quantum.
     """
@@ -86,7 +86,7 @@ def _quantum(unit: ConstraintUnit | None) -> Decimal:
         return Decimal(1)
     if unit is ConstraintUnit.HKD:
         return Decimal("0.01")
-    return Decimal("0.000001")
+    return weight_quantum
 
 
 @dataclass(frozen=True)
@@ -122,7 +122,10 @@ class ComplianceReport:
             Diagnostic(
                 code=ErrorCode.CONSTRAINTS_INFEASIBLE,
                 message=(
-                    "post-trade verification: constraint "
+                    f"post-trade verification: constraint {check.constraint_id} "
+                    f"failed after rounding. {check.evidence}"
+                    if check.post_trade_value is None or check.limit is None
+                    else "post-trade verification: constraint "
                     f"{check.constraint_id} reads {check.post_trade_value} "
                     f"against a limit of {check.limit} after rounding"
                 ),
@@ -186,10 +189,14 @@ def post_trade_state(
 ) -> PostTradeState | PipelineFailure:
     """Recompute the book from rounded shares and cash (P3.3a).
 
-    Prices come from the market data, not from the allocator, and the total is
-    the sum of the rounded values rather than the allocator's own figure. The two
-    are then compared: a disagreement means one of them is wrong, and the one
-    that has to be right is this one.
+    Every figure here is derived from the trade list rather than read from the
+    allocator: shares come from the market data prices, cash from today's cash
+    plus the sells minus the buys minus the fees, and the fees themselves from
+    the published schedule. The allocator's own totals are then compared against
+    those derivations, exactly and not within a tolerance — all four are Decimal
+    arithmetic over the same inputs, so a difference is a defect and not noise.
+    A disagreement means one of the two is wrong, and the one that has to be
+    right is this one.
     """
 
     prices = {
@@ -200,7 +207,53 @@ def post_trade_state(
         ticker: prices[ticker] * shares
         for ticker, shares in zip(rounded.tickers, rounded.shares, strict=True)
     }
+    bought = sum(
+        (trade.notional_hkd for trade in rounded.trades if trade.action == "BUY"),
+        Decimal(0),
+    )
+    sold = sum(
+        (trade.notional_hkd for trade in rounded.trades if trade.action == "SELL"),
+        Decimal(0),
+    )
+    costs = validated.calculation_config.transaction_costs
+    fees = sum(
+        (trade_fee(trade.notional_hkd, costs) for trade in rounded.trades),
+        Decimal(0),
+    )
+    start = validated.portfolio_state
+    expected_cash = to_decimal(start.cash_hkd) + sold - bought - fees
     nav = sum(values.values(), Decimal(0)) + rounded.cash_hkd
+
+    discrepancies = (
+        (
+            rounded.cash_hkd != expected_cash,
+            "the final cash does not equal today's cash plus the sells minus "
+            f"the buys minus the fees ({expected_cash} expected, "
+            f"{rounded.cash_hkd} reported)",
+        ),
+        (
+            rounded.fees_hkd != fees,
+            f"the reported fees are {rounded.fees_hkd} but the schedule charges "
+            f"{fees} on this trade list",
+        ),
+        (
+            rounded.nav_hkd != nav,
+            f"the reported total value is {rounded.nav_hkd} but the rounded "
+            f"book is worth {nav}",
+        ),
+    )
+    for broken, message in discrepancies:
+        if broken:
+            return PipelineFailure(
+                status="NUMERICAL_ERROR",
+                diagnostics=(
+                    Diagnostic(
+                        code=ErrorCode.BUDGET_IDENTITY_VIOLATED,
+                        message=f"post-trade verification: {message}",
+                        field_path="proposed_trades",
+                    ),
+                ),
+            )
     if nav <= 0:
         return PipelineFailure(
             status="NUMERICAL_ERROR",
@@ -210,21 +263,6 @@ def post_trade_state(
                     message=(
                         "post-trade verification: the rounded book has no "
                         "positive total value"
-                    ),
-                    field_path=None,
-                ),
-            ),
-        )
-    if abs(nav - rounded.nav_hkd) > to_decimal("0.01"):
-        return PipelineFailure(
-            status="NUMERICAL_ERROR",
-            diagnostics=(
-                Diagnostic(
-                    code=ErrorCode.BUDGET_IDENTITY_VIOLATED,
-                    message=(
-                        "post-trade verification: the recomputed total value "
-                        "disagrees with the allocator's, so one of the two "
-                        "weight calculations is wrong"
                     ),
                     field_path=None,
                 ),
@@ -276,6 +314,7 @@ class _Facts:
     lots: Mapping[str, Sequence[CostLot]]
     prices: Mapping[str, Decimal]
     tolerance: Decimal
+    quantum: Decimal
 
 
 def _solve_vector_distance(
@@ -317,11 +356,13 @@ def _realized_gain(
     """
 
     total = Decimal(0)
-    sells = {
-        trade.ticker: Decimal(trade.share_count)
-        for trade in facts.trades
-        if trade.action == "SELL"
-    }
+    sells: dict[str, Decimal] = {}
+    for trade in facts.trades:
+        if trade.action != "SELL":
+            continue
+        # Two sells of one ticker are two instructions and both realise; keeping
+        # only the last would understate the gain the cap is measured against.
+        sells[trade.ticker] = sells.get(trade.ticker, Decimal(0)) + trade.share_count
     for ticker, sold in sells.items():
         lots = list(facts.lots.get(ticker, ()))
         remaining = sold
@@ -345,8 +386,13 @@ def _check(item: ParsedConstraint, facts: _Facts) -> Check:
     evidence = ""
 
     if item.type == "EXCLUDE_TICKER":
-        observed = state.weight(item.target or "")
-        passed = observed <= tolerance
+        excluded = item.target or ""
+        held = dict(zip(state.tickers, state.shares, strict=True)).get(excluded, 0)
+        observed = state.weight(excluded)
+        # A weight that rounds to zero is still a position: "must not be held" is
+        # a statement about the share count, and a single lot in a large book can
+        # weigh less than the tolerance.
+        passed = held == 0
         return Check(
             constraint_id=item.id,
             description=_describe(item),
@@ -356,8 +402,10 @@ def _check(item: ParsedConstraint, facts: _Facts) -> Check:
             buffer=None,
             unit=None,
             evidence=(
-                f"Post-trade weight recomputed from rounded shares: {observed}; "
-                "an excluded holding must be absent."
+                f"{excluded} is held at {held} share(s) after rounding, a weight "
+                f"of {observed}; an excluded holding must be absent. "
+                "Source: the rounded share counts in proposed_trades, priced from "
+                "market_data.assets[].price_hkd."
             ),
         )
 
@@ -534,6 +582,9 @@ def verify(
         tolerance=to_decimal(
             validated.calculation_config.numerical_tolerances.constraint
         ),
+        quantum=Decimal(1).scaleb(
+            -validated.calculation_config.rounding.weight_decimals
+        ),
     )
     checks = tuple(
         _check(item, facts)
@@ -542,15 +593,41 @@ def verify(
     return ComplianceReport(checks=checks)
 
 
+# Limits whose tightening cannot change the answer. The continuous program has no
+# row for a realised-gain cap, so re-solving with a smaller cap runs the same
+# problem and returns the same book; and asking for zero trades answers a
+# different request than the one on the table. A failure here is reported rather
+# than repaired.
+_NO_REPAIR_TYPE = frozenset({"MAX_REALIZED_GAIN_HKD", "MAX_TRADES", "EXCLUDE_TICKER"})
+# A cap below zero is not a limit any portfolio can express in these units, so a
+# tightening stops at zero instead of being handed to the solver as an
+# impossible bound.
+_NON_NEGATIVE_TYPE = frozenset(
+    {
+        "MAX_POSITION_WEIGHT",
+        "MAX_SECTOR_WEIGHT",
+        "MAX_SECTOR_ACTIVE_WEIGHT",
+        "MAX_VOLATILITY",
+        "MAX_TRACKING_ERROR",
+        "MAX_TURNOVER",
+        "MAX_CASH_WEIGHT",
+        "MAX_TOP5_WEIGHT",
+    }
+)
+
+
 def tightest(
     constraints: Sequence[ParsedConstraint],
     report: ComplianceReport,
+    quantum: Decimal,
 ) -> tuple[ParsedConstraint, ...]:
-    """Return the constraint set with every failing maximum tightened once.
+    """Return the constraint set with every repairable failing limit tightened.
 
     The tightening is expressed as a replacement value on the failing constraint
     and nothing else, so the repair asks the solver for a slightly less demanding
-    portfolio rather than for a different one.
+    portfolio rather than for a different one. When nothing can be tightened the
+    input set is returned unchanged, because an empty set would silently solve an
+    unconstrained problem and then judge it against the stated limits.
     """
 
     failures = {
@@ -558,22 +635,30 @@ def tightest(
         for check in report.failures
         if check.post_trade_value is not None
     }
-    if not failures:
-        return ()
     tightened: list[ParsedConstraint] = []
+    changed = False
     for item in constraints:
         check = failures.get(item.id)
-        if check is None or item.value is None:
+        if (
+            check is None
+            or item.value is None
+            or item.type in _NO_REPAIR_TYPE
+            or check.post_trade_value is None
+        ):
             tightened.append(item)
             continue
-        observed = check.post_trade_value
-        assert observed is not None
-        excess = abs(observed - item.value)
-        step = _quantum(item.unit)
+        excess = abs(check.post_trade_value - item.value)
+        step = _quantum(item.unit, quantum)
         if item.type in _MAX_TYPE:
             replacement = item.value - excess - step
+            if item.type in _NON_NEGATIVE_TYPE:
+                replacement = max(replacement, Decimal(0))
         else:
             replacement = item.value + excess + step
+        if replacement == item.value:
+            tightened.append(item)
+            continue
+        changed = True
         tightened.append(
             ParsedConstraint(
                 id=item.id,
@@ -584,11 +669,12 @@ def tightest(
                 source_text=item.source_text,
             )
         )
-    return tuple(tightened)
+    return tuple(tightened) if changed else tuple(constraints)
 
 
 def rounding_proposal(
     report: ComplianceReport,
+    quantum: Decimal,
 ) -> RelaxationProposal:
     """Return the §4.8 proposal for a limit that only whole lots now contradict.
 
@@ -603,15 +689,16 @@ def rounding_proposal(
     relaxations: list[Relaxation] = []
     for check in fitted:
         assert check.limit is not None and check.post_trade_value is not None
-        # The tolerance is deliberately not subtracted here. A limit placed
-        # exactly on the observed value makes the recheck a boundary tie; moving
-        # one quantum past it admits the book unambiguously.
-        quantum = _quantum(check.unit)
+        # The proposed value is the rounded book's own figure moved one quantum
+        # outward, not the figure itself: a limit placed exactly on the observed
+        # value leaves the check sitting on its boundary, and a proposal should
+        # admit the book rather than tie with it.
+        step = _quantum(check.unit, quantum)
         proposed = check.post_trade_value
         if check.post_trade_value < check.limit:
-            proposed -= quantum
+            proposed -= step
         elif check.post_trade_value > check.limit:
-            proposed += quantum
+            proposed += step
         relaxations.append(
             Relaxation(
                 constraint_id=check.constraint_id,
@@ -629,18 +716,20 @@ def rounding_proposal(
     return RelaxationProposal(
         infeasible_constraint_ids=identifiers,
         explanation=(
-            "Whole-lot rounding left the portfolio outside "
+            "Whole-lot rounding left the post-trade book outside "
             + ", ".join(identifiers)
-            + "; the continuous problem was feasible, so the limits themselves "
-            "are not in conflict."
+            + ". The recheck measured this on the rounded shares; whether the "
+            "limits themselves conflict is a question for the pre-trade stage, "
+            "which passed them."
         ),
         relaxations=tuple(
             sorted(relaxations, key=lambda item: canonical_id_key(item.constraint_id))
         ),
         minimum_relaxation_basis=(
             f"Post-rounding search: {len(identifiers)} check(s) failed. Each "
-            "proposed limit is the rounded portfolio's own value, the smallest "
-            "change that admits it."
+            "proposed limit is the rounded book's own value moved one reporting "
+            "quantum outward — the smallest change that admits the book without "
+            "leaving the verdict on a boundary."
         ),
         requires_user_approval=True,
     )
@@ -698,6 +787,9 @@ def verify_with_repair(
     what was asked for rather than about the repair's own scratch values.
     """
 
+    quantum = Decimal(1).scaleb(
+        -validated.calculation_config.rounding.weight_decimals
+    )
     stated = tuple(constraints)
     asked = stated
     rounded = resolve(asked)
@@ -714,8 +806,8 @@ def verify_with_repair(
         # number, and no attempt would change a set that carries no FAIL.
         if not report.failures or spent >= repairs:
             break
-        tighter = tightest(asked, report)
-        if tighter == asked:
+        tighter = tightest(asked, report, quantum)
+        if not tighter or tighter == asked:
             break
         retry = resolve(tighter)
         if isinstance(retry, PipelineFailure):
@@ -731,12 +823,18 @@ def verify_with_repair(
     if report.all_satisfied:
         return VerifiedProposal(rounded=rounded, report=report, repairs=spent)
     if report.failures:
+        # The unknowns are carried after the failures rather than dropped: the
+        # status is decided by §4.0 rule 2, but a reader is still owed the checks
+        # that could not be run.
         return RepairAbandoned(
             failure=PipelineFailure(
                 status="INFEASIBLE",
-                diagnostics=report.diagnostics(),
+                diagnostics=(
+                    *report.diagnostics(),
+                    *report.unknown_diagnostics(),
+                ),
             ),
-            proposal=rounding_proposal(report),
+            proposal=rounding_proposal(report, quantum),
         )
     return RepairAbandoned(
         failure=PipelineFailure(

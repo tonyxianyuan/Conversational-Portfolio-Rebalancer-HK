@@ -16,6 +16,7 @@ from pathlib import Path
 from typing import Any
 
 import numpy as np
+import pytest
 
 from portfolio_rebalancer.codes import ErrorCode
 from portfolio_rebalancer.constraints import ParsedConstraint
@@ -362,3 +363,163 @@ def test_a_failing_resolve_is_returned_untouched() -> None:
 
     assert isinstance(outcome, PipelineFailure)
     assert outcome.status == "INFEASIBLE"
+
+
+def _weights(state: NormalizedState) -> dict[str, Decimal]:
+    return {position.ticker: position.weight for position in state.portfolio.positions}
+
+
+def _book(
+    state: NormalizedState,
+    validated: ValidatedInputs,
+) -> tuple[RoundedPortfolio, dict[str, Decimal], Decimal, Decimal]:
+    """Return the rounded book, its values, its cash, and its total."""
+
+    rounded = _allocate(state, validated, [0.45, 0.45, 0.10])
+    prices = {
+        asset.ticker: Decimal(str(asset.price_hkd))
+        for asset in validated.market_data.assets
+    }
+    values = {
+        ticker: prices[ticker] * shares
+        for ticker, shares in zip(rounded.tickers, rounded.shares, strict=True)
+    }
+    total = sum(values.values(), Decimal(0)) + rounded.cash_hkd
+    return rounded, values, rounded.cash_hkd, total
+
+
+AGGREGATES = (
+    ("MAX_TURNOVER", None, "0.30", "turnover"),
+    ("MAX_CASH_WEIGHT", None, "0.05", "cash"),
+    ("MIN_CASH_WEIGHT", None, "0.10", "cash"),
+    ("MAX_TOP5_WEIGHT", None, "0.90", "top five"),
+    ("MAX_TRADES", None, "1", "count"),
+    ("MIN_SECTOR_WEIGHT", "Technology", "0.50", "sector"),
+    ("MAX_REALIZED_GAIN_HKD", None, "-16000", "gain"),
+)
+
+
+def _aggregate(
+    figure: str,
+    state: NormalizedState,
+    values: dict[str, Decimal],
+    cash: Decimal,
+    total: Decimal,
+) -> Decimal:
+    """Recompute one aggregate here, without asking the module under test."""
+
+    if figure == "cash":
+        return cash / total
+    if figure == "turnover":
+        moved = sum(
+            (
+                abs(values.get(ticker, Decimal(0)) / total - weight)
+                for ticker, weight in _weights(state).items()
+            ),
+            Decimal(0),
+        ) + abs(cash / total - state.portfolio.cash_weight)
+        return moved / 2
+    if figure == "top five":
+        largest = sorted((value / total for value in values.values()), reverse=True)
+        return sum(largest[:5], Decimal(0))
+    if figure == "count":
+        return Decimal(2)
+    if figure == "sector":
+        return values["AAA"] / total
+    return Decimal("-15000")
+
+
+@pytest.mark.parametrize("kind,target,limit,figure", AGGREGATES)
+def test_each_aggregate_check_is_evaluated_on_the_rounded_book(
+    kind: str,
+    target: str | None,
+    limit: str,
+    figure: str,
+) -> None:
+    """One row per evaluator family, each against arithmetic done here.
+
+    The figures are recomputed in the test from the rounded shares and the final
+    cash, so a check that secretly read the continuous target, or that reused a
+    number from the previous stage, would disagree with them.
+    """
+
+    state, validated = _state()
+    rounded, values, cash, total = _book(state, validated)
+    unit = (
+        ConstraintUnit.HKD
+        if kind == "MAX_REALIZED_GAIN_HKD"
+        else ConstraintUnit.DECIMAL
+    )
+    report = verify(
+        state,
+        validated,
+        [_constraint("C1", kind, limit, target=target, unit=unit)],
+        rounded,
+    )
+    assert isinstance(report, ComplianceReport), report
+    check = report.checks[0]
+
+    expected = _aggregate(figure, state, values, cash, total)
+    assert check.result == "FAIL"
+    assert check.post_trade_value is not None
+    assert check.limit is not None
+    assert abs(check.post_trade_value - expected) < Decimal("1e-12")
+    # A maximum reads the room it has; a minimum reads the distance it is short.
+    if kind.startswith("MAX_"):
+        assert check.buffer == check.limit - check.post_trade_value
+    else:
+        assert check.buffer == check.post_trade_value - check.limit
+
+
+def test_the_quadratic_checks_are_solved_on_the_rounded_weights() -> None:
+    """Volatility and tracking error are recomputed, not carried over."""
+
+    state, validated = _state(benchmark=True)
+    rounded, values, _, total = _book(state, validated)
+    weights = np.array([float(values[ticker] / total) for ticker in rounded.tickers])
+    matrix = state.covariance
+    assert matrix is not None
+
+    volatility = float(weights @ matrix.values @ weights) ** 0.5
+    benchmark = state.portfolio.universe.benchmark_weights or {}
+    active = weights - np.array(
+        [float(benchmark.get(ticker, Decimal(0))) for ticker in rounded.tickers]
+    )
+    tracking = float(active @ matrix.values @ active) ** 0.5
+
+    report = verify(
+        state,
+        validated,
+        [
+            _constraint("C1", "MAX_VOLATILITY", "0.10"),
+            _constraint("C2", "MAX_TRACKING_ERROR", "0.02"),
+        ],
+        rounded,
+    )
+    assert isinstance(report, ComplianceReport), report
+    by_id = {check.constraint_id: check for check in report.checks}
+
+    assert float(by_id["C1"].post_trade_value or 0) == pytest.approx(volatility)
+    assert float(by_id["C2"].post_trade_value or 0) == pytest.approx(tracking)
+    assert by_id["C1"].result == "FAIL"
+    assert by_id["C2"].result == "FAIL"
+
+
+def test_an_exclusion_is_a_share_count_not_a_rounded_weight() -> None:
+    """AAA is held, so an exclusion on it fails however its weight prints."""
+
+    state, validated = _state()
+    rounded = _allocate(state, validated, [0.45, 0.45, 0.10])
+
+    report = verify(
+        state,
+        validated,
+        [_constraint("C1", "EXCLUDE_TICKER", "0", target="AAA")],
+        rounded,
+    )
+    assert isinstance(report, ComplianceReport), report
+
+    check = report.checks[0]
+    assert check.result == "FAIL"
+    assert "600 share(s)" in check.evidence
+    assert check.post_trade_value is None
