@@ -298,10 +298,14 @@ def _solve_lots(inputs: _Inputs, config: Optimization) -> _Lots | PipelineFailur
         variable_upper[blocks.excess(index)] = float("inf")
         objective[blocks.deviation(index)] = 1.0
 
-        # Cash: sale proceeds in, purchase cost and both sides' fees out.
+        # Cash: sale proceeds in, purchase cost and both sides' fees out. The
+        # rate is a linear over-estimate of the schedule, so a purchase costs
+        # ``unit * (1 + rate)`` and a sale yields ``unit * (1 - rate)``; writing
+        # the purchase as ``-unit * (1 - rate)`` would credit the fee and let the
+        # program spend money it owes.
         cash_terms[blocks.sell(index)] = unit * (1.0 - rate)
         cash_terms[blocks.odd(index)] = float(price) * odd_lot[index] * (1.0 - rate)
-        cash_terms[blocks.buy(index)] = -unit * (1.0 - rate)
+        cash_terms[blocks.buy(index)] = -unit * (1.0 + rate)
         cash_terms[blocks.sold(index)] = -per_trade
         cash_terms[blocks.bought(index)] = -per_trade
 
@@ -633,6 +637,29 @@ def _inputs(
             "assets",
         )
 
+    stated_factors = {
+        item.target
+        for item in constraints
+        if item.type in {"MIN_FACTOR_EXPOSURE", "MAX_FACTOR_EXPOSURE"}
+    }
+    for factor in sorted(name for name in stated_factors if name is not None):
+        missing = [
+            ticker
+            for ticker in tickers
+            if assets[ticker].factor_exposures is None
+            or getattr(assets[ticker].factor_exposures, factor, None) is None
+        ]
+        if not missing:
+            continue
+        return _failure(
+            ErrorCode.MISSING_FACTOR_EXPOSURE,
+            "DATA_INSUFFICIENT",
+            "market_data.assets: a factor exposure limit on "
+            f"{factor} needs that score for every universe asset, and at least "
+            "one is absent, so the limit cannot be allocated",
+            "assets",
+        )
+
     return _Inputs(
         tickers=tickers,
         prices=tuple(to_decimal(assets[ticker].price_hkd) for ticker in tickers),
@@ -728,6 +755,9 @@ def allocate(
             "program's own cash constraint was written to prevent this",
             None,
         )
+    audited = _audit(built, shares, cash, built.nav - fees, tolerance)
+    if audited is not None:
+        return audited
     return RoundedPortfolio(
         tickers=built.tickers,
         shares=shares,
@@ -736,3 +766,61 @@ def allocate(
         fees_hkd=fees,
         trades=trades,
     )
+
+
+def _audit(
+    inputs: _Inputs,
+    shares: tuple[int, ...],
+    cash: Decimal,
+    nav: Decimal,
+    tolerance: Decimal,
+) -> PipelineFailure | None:
+    """Recheck the rounded book against its own box, in Decimal.
+
+    The program works in floats, so its own rows are satisfied only to solver
+    accuracy. This is the arithmetic that decides whether the answer may be
+    reported: every weight is recomputed from the share counts and the reported
+    total, and a bound that is breached by more than the weight tolerance is a
+    defect in this module rather than a result to hand upstream.
+    """
+
+    cash_weight = cash / nav
+    cash_floor = to_decimal(inputs.cash_floor)
+    cash_cap = to_decimal(inputs.cash_cap)
+    if cash_weight < cash_floor - tolerance:
+        return _failure(
+            ErrorCode.SOLVER_RESULT_INVALID,
+            "NUMERICAL_ERROR",
+            f"the rounded book holds a cash weight of {cash_weight} against a "
+            f"floor of {cash_floor}",
+            None,
+        )
+    if cash_weight > cash_cap + tolerance:
+        return _failure(
+            ErrorCode.SOLVER_RESULT_INVALID,
+            "NUMERICAL_ERROR",
+            f"the rounded book holds a cash weight of {cash_weight} against a "
+            f"cap of {cash_cap}",
+            None,
+        )
+    for index, ticker in enumerate(inputs.tickers):
+        weight = inputs.prices[index] * shares[index] / nav
+        floor = to_decimal(inputs.lower[index])
+        cap = to_decimal(inputs.upper[index])
+        if weight < floor - tolerance:
+            return _failure(
+                ErrorCode.SOLVER_RESULT_INVALID,
+                "NUMERICAL_ERROR",
+                f"the rounded book holds {ticker} at {weight} against a floor "
+                f"of {floor}",
+                None,
+            )
+        if weight > cap + tolerance:
+            return _failure(
+                ErrorCode.SOLVER_RESULT_INVALID,
+                "NUMERICAL_ERROR",
+                f"the rounded book holds {ticker} at {weight} against a cap of "
+                f"{cap}",
+                None,
+            )
+    return None

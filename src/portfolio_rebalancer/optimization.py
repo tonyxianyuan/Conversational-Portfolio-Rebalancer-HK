@@ -89,7 +89,9 @@ _NEEDS_BENCHMARK = frozenset({ObjectiveType.MINIMIZE_TRACKING_ERROR})
 # the return series even when the objective is variance.
 _COVARIANCE_CONSTRAINTS = frozenset({"MAX_VOLATILITY", "MAX_TRACKING_ERROR"})
 _RETURN_CONSTRAINTS = frozenset({"MIN_EXPECTED_RETURN"})
-_BENCHMARK_CONSTRAINTS = frozenset({"MAX_SECTOR_ACTIVE_WEIGHT"})
+_BENCHMARK_CONSTRAINTS = frozenset(
+    {"MAX_SECTOR_ACTIVE_WEIGHT", "MAX_TRACKING_ERROR"}
+)
 
 
 @dataclass(frozen=True)
@@ -418,10 +420,48 @@ def build_problem(
     )
 
     _assert_aligned(problem)
+    missing_factor = _missing_factor(problem, tuple(constraints))
+    if missing_factor is not None:
+        return missing_factor
     failure = _check_budget(problem)
     if failure is not None:
         return failure
     return problem
+
+
+def _missing_factor(
+    problem: OptimizationProblem,
+    constraints: tuple[ParsedConstraint, ...],
+) -> PipelineFailure | None:
+    """Refuse a factor limit that cannot be built into a row.
+
+    A missing score used to drop the row silently, which turns a stated limit
+    into no limit at all. §4.0 rule 3 asks for ``DATA_INSUFFICIENT`` instead:
+    the constraint is unevaluable, so no proposal about it can be honest.
+    """
+
+    stated = {
+        item.target
+        for item in constraints
+        if item.type
+        in {
+            "MIN_FACTOR_EXPOSURE",
+            "MAX_FACTOR_EXPOSURE",
+        }
+    }
+    for factor in sorted(name for name in stated if name is not None):
+        scores = problem.factor_scores.get(factor)
+        if scores is not None and all(value is not None for value in scores):
+            continue
+        return _failure(
+            ErrorCode.MISSING_FACTOR_EXPOSURE,
+            "DATA_INSUFFICIENT",
+            "market_data.assets: a factor exposure limit on "
+            f"{factor} needs that score for every universe asset, and at "
+            "least one is absent",
+            "assets",
+        )
+    return None
 
 
 @dataclass(frozen=True)
@@ -697,6 +737,23 @@ def _solver_failure(message: str) -> PipelineFailure:
     )
 
 
+# Solver statuses that are a proof rather than a failure: the solver explored the
+# feasible set and found it empty. §4.0 rule 2 outranks rule 5 for those, because
+# the limits themselves are in conflict and the caller is owed a way forward.
+_INFEASIBLE_STATUSES = frozenset({"infeasible", "infeasible_inaccurate"})
+
+
+def _infeasible(message: str) -> PipelineFailure:
+    """Return §4.0 rule 2: the stated limits cannot all hold."""
+
+    return _failure(
+        ErrorCode.CONSTRAINTS_INFEASIBLE,
+        "INFEASIBLE",
+        message,
+        "structured_constraints",
+    )
+
+
 def _options(config: Optimization) -> dict[str, object]:
     option = _ITERATION_LIMIT_OPTION[config.solver]
     if config.max_iterations is None or option is None:
@@ -767,6 +824,15 @@ def _pypfopt_solution(
         # InstantiationError, cvxpy raises SolverError, numpy raises ValueError,
         # and which one depends on the solver. §4.0 rule 5 makes them one status,
         # so a narrower clause here would let a real failure escape the contract.
+        # The one distinction worth making is whether the solver said the set is
+        # empty: pypfopt re-raises cvxpy's status inside its message, so the word
+        # is the only evidence available at this boundary, and it is checked
+        # rather than passed on.
+        if "infeasible" in str(error).lower():
+            return _infeasible(
+                f"the {config.solver} solver proved that no portfolio satisfies "
+                "every stated limit"
+            )
         return _solver_failure(
             f"the {config.solver} solver reported {type(error).__name__}; "
             "no weights were produced"
@@ -838,9 +904,10 @@ def _tangency(
     status, weights = feasible(0.0)
     if status not in ("optimal", "optimal_inaccurate") or weights is None:
         return _solver_failure(
-            "no portfolio holds a positive expected return above the "
-            f"{problem.risk_free_rate} risk-free rate, so the Sharpe ratio has "
-            "no maximum to solve for"
+            "the Sharpe search found no admissible portfolio with a positive "
+            "excess return: either none beats the "
+            f"{problem.risk_free_rate} risk-free rate, or the configured solver "
+            "could not solve the second-order cone this objective needs"
         )
 
     high = 1.0
@@ -914,11 +981,21 @@ def _direct_solve(
     try:
         attempt.solve(solver=str(config.solver), **_options(config))
     except Exception as error:
+        if "infeasible" in str(error).lower():
+            return _infeasible(
+                f"the {config.solver} solver proved that no portfolio satisfies "
+                "every stated limit"
+            )
         return _solver_failure(
             f"the {config.solver} solver reported {type(error).__name__}; "
             "no weights were produced"
         )
     if w.value is None or attempt.status not in ("optimal", "optimal_inaccurate"):
+        if attempt.status in _INFEASIBLE_STATUSES:
+            return _infeasible(
+                f"the {config.solver} solver proved that no portfolio satisfies "
+                "every stated limit"
+            )
         return _solver_failure(
             f"the {config.solver} solver reported {attempt.status}; no weights "
             "were produced"
@@ -983,9 +1060,14 @@ def validate_solution(
 
     Within the tolerance the point is *clamped*, so the allocation stage never
     sees a weight outside its own bounds. Cash is then recomputed from the
-    clamped weights, which keeps §5.1's identity exact instead of approximate,
-    and the solver's own cash value is compared with that recomputation before
-    the answer is passed on.
+    clamped weights and compared with the solver's own cash value, which is what
+    keeps the two from disagreeing silently.
+
+    The identity is therefore exact up to the same residual, not absolutely: a
+    cash value snapped from -4.6e-8 to 0 moves the sum by that much, and the band
+    is `max(weight_sum, half the reporting precision)` on purpose, because a
+    residual below half of the last printed digit cannot change any number the
+    response carries. Only a breach wider than that is reported.
     """
 
     size = len(problem.tickers)

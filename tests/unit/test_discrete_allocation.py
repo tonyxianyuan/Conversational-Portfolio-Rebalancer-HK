@@ -18,6 +18,7 @@ from pathlib import Path
 from typing import Any
 
 import numpy as np
+import pytest
 
 from portfolio_rebalancer.constraints import ParsedConstraint
 from portfolio_rebalancer.discrete import (
@@ -169,6 +170,9 @@ def _brute_force(
     state: NormalizedState,
     validated: ValidatedInputs,
     target: list[float],
+    *,
+    with_fees: bool = False,
+    cash_floor: float = 0.0,
 ) -> Decimal:
     """Return the smallest total dollar deviation over every legal lot choice."""
 
@@ -195,10 +199,17 @@ def _brute_force(
             ]
         )
 
+    costs = (
+        validated.calculation_config.transaction_costs
+        if with_fees
+        else None
+    )
+
     best = None
     for combination in itertools.product(*ranges):
         deviation = Decimal(0)
         remaining = cash
+        fees = Decimal(0)
         for index, ticker in enumerate(tickers):
             price = assets[ticker].price_hkd
             lot = assets[ticker].board_lot_size
@@ -207,11 +218,18 @@ def _brute_force(
             after = shares + lot * bought - lot * sold - (shares % lot) * odd_flag
             value = Decimal(after) * Decimal(str(price))
             deviation += abs(value - Decimal(str(target[index] * budget)))
-            remaining += (
-                price * (lot * sold + (shares % lot) * odd_flag)
-                - price * lot * bought
-            )
-        if remaining < 0:
+            sold_shares = lot * sold + (shares % lot) * odd_flag
+            sold_notional = Decimal(str(price)) * sold_shares
+            bought_notional = Decimal(str(price)) * lot * bought
+            remaining += float(sold_notional - bought_notional)
+            # The fees are what make a purchase cost more than its price, so the
+            # enumeration has to pay them too; otherwise it would agree with a
+            # program that invents the fee back.
+            for notional in (sold_notional, bought_notional):
+                if notional > 0:
+                    fees += trade_fee(notional, costs)
+        remaining -= float(fees)
+        if remaining < 0 or remaining < cash_floor * budget:
             continue
         if best is None or deviation < best:
             best = deviation
@@ -219,10 +237,16 @@ def _brute_force(
     return best
 
 
-def test_a_two_asset_instance_reaches_the_enumerated_optimum() -> None:
-    """The only test that can catch a wrong objective: compare with the truth."""
+@pytest.mark.parametrize("costs", [False, True])
+def test_a_two_asset_instance_reaches_the_enumerated_optimum(costs: bool) -> None:
+    """The only test that can catch a wrong objective: compare with the truth.
 
-    state, validated = _state({"AAA", "BBB"}, costs=False)
+    Both runs matter. Without costs the comparison isolates the deviation
+    objective; with costs it also checks that a purchase is charged its fee, so
+    an inverted sign cannot survive by agreeing with a fee-free enumeration.
+    """
+
+    state, validated = _state({"AAA", "BBB"}, costs=costs)
     target = [0.62, 0.30]
     rounded = _allocate(state, validated, target)
 
@@ -244,7 +268,46 @@ def test_a_two_asset_instance_reaches_the_enumerated_optimum() -> None:
         Decimal(0),
     )
 
-    assert achieved == _brute_force(state, validated, target)
+    assert achieved == _brute_force(state, validated, target, with_fees=costs)
+
+
+def test_a_cash_floor_is_priced_with_its_fees() -> None:
+    """A floor is a promise about cash, so a purchase has to pay its fee.
+
+    The enumeration keeps only combinations whose post-fee cash clears the
+    floor; the program must reach the same deviation with the same floor. A
+    purchase that is credited its fee instead of charged it buys one lot too
+    many here, which the enumeration cannot do.
+    """
+
+    state, validated = _state({"AAA", "BBB"}, costs=True)
+    target = [0.97, 0.0]
+    floor = 0.05
+    limits = [_constraint("C1", "MIN_CASH_WEIGHT", str(floor))]
+    rounded = _allocate(state, validated, target, limits)
+
+    prices = {
+        asset.ticker: Decimal(str(asset.price_hkd))
+        for asset in validated.market_data.assets
+    }
+    nav = state.portfolio.nav_hkd
+    achieved = sum(
+        (
+            abs(
+                Decimal(shares) * prices[ticker]
+                - Decimal(str(target[index] * float(nav)))
+            )
+            for index, (ticker, shares) in enumerate(
+                zip(rounded.tickers, rounded.shares, strict=True)
+            )
+        ),
+        Decimal(0),
+    )
+
+    assert rounded.cash_hkd >= Decimal(str(floor)) * nav
+    assert achieved == _brute_force(
+        state, validated, target, with_fees=True, cash_floor=floor
+    )
 
 
 def test_a_buy_is_a_whole_number_of_board_lots() -> None:

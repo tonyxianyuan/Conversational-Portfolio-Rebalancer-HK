@@ -280,6 +280,30 @@ def test_a_target_return_without_a_stated_target_is_data_insufficient() -> None:
     assert outcome.diagnostics[0].code is ErrorCode.MISSING_EXPECTED_RETURN
 
 
+def test_a_solver_proof_of_infeasibility_is_not_a_solver_failure() -> None:
+    """§4.0 rule 2 outranks rule 5: an empty feasible set is a verdict.
+
+    The minimum-variance portfolio is 14.35% volatile once cash is pinned at
+    zero, so a 13% cap cannot hold. The analytic checks cannot see this
+    combination, so the status has to come from the solver — and it has to be
+    INFEASIBLE, because the caller is owed an explanation and a way forward
+    rather than "the solver failed".
+    """
+
+    failure = _failure(
+        _problem(
+            constraints=[
+                _constraint("C1", "MAX_CASH_WEIGHT", "0"),
+                _constraint("C2", "MAX_VOLATILITY", "0.13"),
+            ]
+        ),
+        _config(),
+    )
+
+    assert failure.status == "INFEASIBLE"
+    assert failure.diagnostics[0].code is ErrorCode.CONSTRAINTS_INFEASIBLE
+
+
 def test_minimum_tracking_error_matches_the_benchmark() -> None:
     """The benchmark is feasible inside the box, so distance zero is attainable."""
 
@@ -293,6 +317,30 @@ def test_minimum_tracking_error_matches_the_benchmark() -> None:
     assert solution.weights[1] == pytest.approx(0.35, abs=1e-6)
     # The benchmark invests 0.75, so it carries 0.25 cash by construction.
     assert solution.cash_weight == pytest.approx(0.25, abs=1e-6)
+
+
+def test_a_tracking_error_cap_reaches_the_solver_as_a_row() -> None:
+    """A cap needs the benchmark even when the objective does not.
+
+    Cash is capped at 10%, so the unconstrained volatility answer sits 4.7%
+    away from the 40/35 benchmark and a 3% tracking-error cap has to bind. The
+    covariance is the fixture's: variances 0.0484 and 0.0256, covariance
+    0.25 * 0.22 * 0.16 = 0.0088.
+    """
+
+    constraints = [
+        _constraint("C1", "MAX_CASH_WEIGHT", "0.10"),
+        _constraint("C2", "MAX_TRACKING_ERROR", "0.03"),
+    ]
+    solution = _solution(_problem(constraints=constraints), _config())
+
+    first = solution.weights[0] - 0.40
+    second = solution.weights[1] - 0.35
+    variance = (
+        0.0484 * first * first + 2 * 0.0088 * first * second + 0.0256 * second * second
+    )
+    assert variance**0.5 == pytest.approx(0.03, abs=1e-5)
+    assert solution.cash_weight == pytest.approx(0.10, abs=1e-6)
 
 
 def test_minimum_turnover_moves_only_what_a_limit_forces() -> None:
