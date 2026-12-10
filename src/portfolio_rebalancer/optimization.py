@@ -1,4 +1,4 @@
-"""The continuous problem: aligned matrices, box bounds, and the cash leg.
+"""The continuous problem: aligned matrices, the box, and every stated limit.
 
 Decisions this module owns, fixed here so later stages do not re-litigate them:
 
@@ -26,20 +26,35 @@ Bounds                          ``feasibility.position_box`` and ``cash_box``:
 Sum-to-one                      the box must be able to hold the whole budget
                                 and today's weights must already hold it. Both
                                 are checked before a solver is asked anything.
+Rows                            every stated limit that is linear or convex in
+                                the weights becomes a constraint row on the
+                                program, not advice for a later stage. A limit
+                                the solver cannot express — the top-five cap and
+                                the trade count — is enforced by the discrete
+                                stage, which owns the binary variables it needs;
+                                enforcing it here as an approximation would be a
+                                silent second reading of the same constraint.
 ==============================  =============================================
 """
 
 import math
-from collections.abc import Mapping, Sequence
-from dataclasses import dataclass, replace
+import warnings
+from collections.abc import Callable, Mapping, Sequence
+from dataclasses import dataclass, field, replace
 from decimal import Decimal
+from typing import Any
 
 import numpy as np
 from numpy.typing import NDArray
 
 from portfolio_rebalancer.codes import ErrorCode
 from portfolio_rebalancer.constraints import ParsedConstraint
-from portfolio_rebalancer.feasibility import cash_box, position_box
+from portfolio_rebalancer.feasibility import (
+    binding_scalar,
+    binding_values,
+    cash_box,
+    position_box,
+)
 from portfolio_rebalancer.models import (
     Asset,
     Diagnostic,
@@ -61,12 +76,20 @@ _NEEDS_COVARIANCE = frozenset(
         ObjectiveType.MINIMIZE_VOLATILITY,
         ObjectiveType.MAXIMIZE_SHARPE,
         ObjectiveType.MINIMIZE_TRACKING_ERROR,
+        ObjectiveType.TARGET_RETURN,
     }
 )
 _NEEDS_EXPECTED_RETURNS = frozenset(
     {ObjectiveType.MAXIMIZE_SHARPE, ObjectiveType.TARGET_RETURN}
 )
 _NEEDS_BENCHMARK = frozenset({ObjectiveType.MINIMIZE_TRACKING_ERROR})
+
+# Constraint types that need data the objective itself may not: a risk cap needs
+# the covariance even when the objective is turnover, and a return floor needs
+# the return series even when the objective is variance.
+_COVARIANCE_CONSTRAINTS = frozenset({"MAX_VOLATILITY", "MAX_TRACKING_ERROR"})
+_RETURN_CONSTRAINTS = frozenset({"MIN_EXPECTED_RETURN"})
+_BENCHMARK_CONSTRAINTS = frozenset({"MAX_SECTOR_ACTIVE_WEIGHT"})
 
 
 @dataclass(frozen=True)
@@ -104,6 +127,25 @@ class OptimizationProblem:
     expected_returns: NDArray[np.float64] | None = None
     benchmark_weights: NDArray[np.float64] | None = None
     constraints: tuple[ParsedConstraint, ...] = ()
+    betas: tuple[float, ...] = ()
+    sectors: tuple[str, ...] = ()
+    factor_scores: Mapping[str, tuple[float | None, ...]] = field(
+        default_factory=dict
+    )
+    risk_free_rate: float = 0.0
+
+
+def _cvxpy() -> Any:
+    """Return cvxpy without letting its missing type information reach mypy.
+
+    The library carries no stubs, so every attribute it exposes would otherwise
+    be an untyped-attribute error here. Keeping the import in one helper means
+    the package only pays the import cost when a solver is actually run.
+    """
+
+    import cvxpy
+
+    return cvxpy
 
 
 def _failure(
@@ -182,6 +224,25 @@ def _expected_returns(
     return np.array([by_ticker[ticker] for ticker in tickers], dtype=np.float64)
 
 
+def _factor_matrix(
+    assets: Sequence[Asset],
+    tickers: Sequence[str],
+) -> Mapping[str, tuple[float | None, ...]]:
+    """Return the supplied factor scores in universe order, gaps preserved."""
+
+    by_ticker = {asset.ticker: asset.factor_exposures for asset in assets}
+    names = ("growth", "value", "momentum", "quality", "low_volatility", "size")
+    return {
+        name: tuple(
+            None
+            if by_ticker.get(ticker) is None
+            else getattr(by_ticker[ticker], name)
+            for ticker in tickers
+        )
+        for name in names
+    }
+
+
 def _assert_aligned(problem: OptimizationProblem) -> None:
     """Guard the invariant that every array follows the ticker axis.
 
@@ -247,6 +308,16 @@ def _check_budget(problem: OptimizationProblem) -> PipelineFailure | None:
     return None
 
 
+def _in_order(
+    validated: ValidatedInputs,
+    tickers: Sequence[str],
+) -> tuple[Asset, ...]:
+    """Return the assets in universe order, which is the only order that matters."""
+
+    by_ticker = {asset.ticker: asset for asset in validated.market_data.assets}
+    return tuple(by_ticker[ticker] for ticker in tickers)
+
+
 def build_problem(
     state: NormalizedState,
     validated: ValidatedInputs,
@@ -257,9 +328,21 @@ def build_problem(
 
     portfolio = state.portfolio
     tickers = portfolio.universe.tickers
+    stated = {item.type for item in constraints}
+
+    if objective is ObjectiveType.TARGET_RETURN and not (
+        stated & _RETURN_CONSTRAINTS
+    ):
+        return _failure(
+            ErrorCode.MISSING_EXPECTED_RETURN,
+            "DATA_INSUFFICIENT",
+            "user_objective: a target-return objective needs a stated "
+            "MIN_EXPECTED_RETURN limit to target, and none was supplied",
+            "structured_constraints",
+        )
 
     covariance: NDArray[np.float64] | None = None
-    if objective in _NEEDS_COVARIANCE:
+    if objective in _NEEDS_COVARIANCE or stated & _COVARIANCE_CONSTRAINTS:
         if state.covariance is None:
             return _failure(
                 ErrorCode.MISSING_VOLATILITY,
@@ -275,14 +358,14 @@ def build_problem(
         covariance = aligned
 
     expected: NDArray[np.float64] | None = None
-    if objective in _NEEDS_EXPECTED_RETURNS:
+    if objective in _NEEDS_EXPECTED_RETURNS or stated & _RETURN_CONSTRAINTS:
         resolved = _expected_returns(validated.market_data.assets, tickers)
         if isinstance(resolved, PipelineFailure):
             return resolved
         expected = resolved
 
     benchmark: NDArray[np.float64] | None = None
-    if objective in _NEEDS_BENCHMARK:
+    if objective in _NEEDS_BENCHMARK or stated & _BENCHMARK_CONSTRAINTS:
         weights = portfolio.universe.benchmark_weights
         if weights is None:
             return _failure(
@@ -322,6 +405,10 @@ def build_problem(
         expected_returns=expected,
         benchmark_weights=benchmark,
         constraints=tuple(constraints),
+        betas=tuple(asset.beta for asset in _in_order(validated, tickers)),
+        sectors=tuple(portfolio.universe.sector_by_ticker[t] for t in tickers),
+        factor_scores=_factor_matrix(validated.market_data.assets, tickers),
+        risk_free_rate=validated.calculation_config.risk_free_rate_annual,
     )
 
     _assert_aligned(problem)
@@ -329,6 +416,242 @@ def build_problem(
     if failure is not None:
         return failure
     return problem
+
+
+@dataclass(frozen=True)
+class _Program:
+    """The arrays every objective and row reads, with cash as the last entry."""
+
+    expected: NDArray[np.float64]
+    covariance: NDArray[np.float64]
+    lower: NDArray[np.float64]
+    upper: NDArray[np.float64]
+    current: NDArray[np.float64]
+    benchmark: NDArray[np.float64] | None
+    size: int
+
+
+def _program(problem: OptimizationProblem) -> _Program:
+    size = len(problem.tickers)
+    expected = np.zeros(size + 1)
+    if problem.expected_returns is not None:
+        expected[:size] = problem.expected_returns
+    covariance = np.zeros((size + 1, size + 1))
+    if problem.covariance is not None:
+        covariance[:size, :size] = problem.covariance
+    lower = np.array([*problem.lower, problem.cash.floor], dtype=np.float64)
+    upper = np.array([*problem.upper, problem.cash.cap], dtype=np.float64)
+    current = np.array(
+        [*problem.current_weights, problem.cash.current_weight], dtype=np.float64
+    )
+    benchmark = None
+    if problem.benchmark_weights is not None:
+        benchmark = np.zeros(size + 1)
+        benchmark[:size] = problem.benchmark_weights
+        # The benchmark carries an implicit cash leg: the universe reconciles
+        # benchmark weights against a ceiling of one, so a benchmark that
+        # invests 95% holds 5% cash by construction.
+        benchmark[size] = 1.0 - float(problem.benchmark_weights.sum())
+    return _Program(
+        expected=expected,
+        covariance=covariance,
+        lower=lower,
+        upper=upper,
+        current=current,
+        benchmark=benchmark,
+        size=size,
+    )
+
+
+def _members(problem: OptimizationProblem, sector: str) -> list[int]:
+    return [index for index, name in enumerate(problem.sectors) if name == sector]
+
+
+def constraint_rows(
+    problem: OptimizationProblem,
+) -> list[Callable[[Any], Any]]:
+    """Return every stated limit as one cvxpy constraint per limit.
+
+    Each callable takes the solver's weight variable and returns the row, which
+    is the shape PyPortfolioOpt's ``add_constraint`` expects and also the shape
+    the direct cvxpy path needs. Building both from one list is the point: the
+    two backends must never disagree about which limits are enforced.
+
+    The top-five cap and the trade count are deliberately absent. Both need
+    integer or auxiliary variables, both are enforced by the discrete stage, and
+    approximating them here would be a second, quieter reading of the same
+    constraint.
+    """
+
+    cp = _cvxpy()
+
+    program = _program(problem)
+    size = program.size
+    stated = problem.constraints
+    rows: list[Callable[[Any], Any]] = []
+
+    def coefficient_row(
+        coefficients: NDArray[np.float64],
+    ) -> Callable[[Any], Any]:
+        def build(w: object) -> object:
+            return coefficients @ w  # type: ignore[operator]
+
+        return build
+
+    def sum_row(
+        indices: list[int],
+        offset: float,
+    ) -> Callable[[Any], Any]:
+        def build(w: object) -> object:
+            return cp.sum(w[indices]) - offset  # type: ignore[index]
+
+        return build
+
+    for sector, (limit, _) in sorted(
+        binding_values(stated, "MAX_SECTOR_WEIGHT", tightest="min").items()
+    ):
+        indices = _members(problem, sector)
+        if indices:
+            rows.append(_upper(sum_row(indices, 0.0), float(limit)))
+    for sector, (limit, _) in sorted(
+        binding_values(stated, "MIN_SECTOR_WEIGHT", tightest="max").items()
+    ):
+        indices = _members(problem, sector)
+        if indices:
+            rows.append(_lower(sum_row(indices, 0.0), float(limit)))
+    for sector, (limit, _) in sorted(
+        binding_values(stated, "MAX_SECTOR_ACTIVE_WEIGHT", tightest="min").items()
+    ):
+        indices = _members(problem, sector)
+        if not indices or program.benchmark is None:
+            continue
+        base = float(program.benchmark[indices].sum())
+        rows.append(_upper(sum_row(indices, base), float(limit)))
+        rows.append(_lower(sum_row(indices, base), -float(limit)))
+
+    beta = np.zeros(size + 1)
+    beta[:size] = problem.betas
+    minimum_beta = binding_scalar(stated, "MIN_BETA", tightest="max")
+    if minimum_beta is not None:
+        rows.append(_lower(coefficient_row(beta), float(minimum_beta[0])))
+    maximum_beta = binding_scalar(stated, "MAX_BETA", tightest="min")
+    if maximum_beta is not None:
+        rows.append(_upper(coefficient_row(beta), float(maximum_beta[0])))
+
+    for factor, (limit, _) in sorted(
+        binding_values(stated, "MIN_FACTOR_EXPOSURE", tightest="max").items()
+    ):
+        row = _factor_row(problem, factor)
+        if row is not None:
+            rows.append(_lower(row, float(limit)))
+    for factor, (limit, _) in sorted(
+        binding_values(stated, "MAX_FACTOR_EXPOSURE", tightest="min").items()
+    ):
+        row = _factor_row(problem, factor)
+        if row is not None:
+            rows.append(_upper(row, float(limit)))
+
+    minimum_return = binding_scalar(stated, "MIN_EXPECTED_RETURN", tightest="max")
+    if minimum_return is not None:
+        rows.append(
+            _lower(coefficient_row(program.expected), float(minimum_return[0]))
+        )
+
+    volatility = binding_scalar(stated, "MAX_VOLATILITY", tightest="min")
+    if volatility is not None:
+        rows.append(_quadratic_cap(program.covariance, float(volatility[0]) ** 2))
+    tracking = binding_scalar(stated, "MAX_TRACKING_ERROR", tightest="min")
+    if tracking is not None and program.benchmark is not None:
+        rows.append(
+            _quadratic_cap(
+                program.covariance,
+                float(tracking[0]) ** 2,
+                shift=program.benchmark,
+            )
+        )
+    turnover = binding_scalar(stated, "MAX_TURNOVER", tightest="min")
+    if turnover is not None:
+        rows.append(_turnover_cap(program.current, 2.0 * float(turnover[0])))
+
+    return rows
+
+
+def _upper(
+    expression: Callable[[Any], Any],
+    limit: float,
+) -> Callable[[Any], Any]:
+    def build(w: object) -> object:
+        return expression(w) <= limit
+
+    return build
+
+
+def _lower(
+    expression: Callable[[Any], Any],
+    limit: float,
+) -> Callable[[Any], Any]:
+    def build(w: object) -> object:
+        return expression(w) >= limit
+
+    return build
+
+
+def _quadratic_cap(
+    covariance: NDArray[np.float64],
+    squared_limit: float,
+    shift: NDArray[np.float64] | None = None,
+) -> Callable[[Any], Any]:
+    """Return ``(w - shift)' * covariance * (w - shift) <= limit^2``.
+
+    The variance, not the standard deviation, is what a convex solver can hold:
+    the two forms are the same statement, and squaring the limit is exact.
+    """
+
+    cp = _cvxpy()
+
+    def build(w: object) -> object:
+        target = w if shift is None else w - shift  # type: ignore[operator]
+        return cp.quad_form(target, cp.psd_wrap(covariance)) <= squared_limit
+
+    return build
+
+
+def _turnover_cap(
+    current: NDArray[np.float64],
+    limit: float,
+) -> Callable[[Any], Any]:
+    """Return the one-way turnover row: ``sum(|w - w0|) <= 2 * limit``.
+
+    One-way turnover is half the L1 distance, so the doubled limit is the same
+    statement. Cash participates: moving into cash is a trade like any other.
+    """
+
+    cp = _cvxpy()
+
+    def build(w: object) -> object:
+        return cp.sum(cp.abs(w - current)) <= limit  # type: ignore[operator]
+
+    return build
+
+
+def _factor_row(
+    problem: OptimizationProblem,
+    factor: str,
+) -> Callable[[Any], Any] | None:
+    """Return the factor-exposure row, or ``None`` when a score is missing."""
+
+    scores = problem.factor_scores.get(factor)
+    if scores is None or any(value is None for value in scores):
+        return None
+    coefficients = np.zeros(len(problem.tickers) + 1)
+    coefficients[: len(problem.tickers)] = [
+        float(value) for value in scores if value is not None
+    ]
+
+    def build(w: object) -> object:
+        return coefficients @ w  # type: ignore[operator]
+
+    return build
 
 
 # The iteration-limit keyword each solver accepts, measured against cvxpy 1.9.3:
@@ -368,81 +691,70 @@ def _solver_failure(message: str) -> PipelineFailure:
     )
 
 
-def _extended(
+def _options(config: Optimization) -> dict[str, object]:
+    option = _ITERATION_LIMIT_OPTION[config.solver]
+    if config.max_iterations is None or option is None:
+        return {}
+    return {option: config.max_iterations}
+
+
+def _check_weights(
     problem: OptimizationProblem,
-) -> tuple[NDArray[np.float64], NDArray[np.float64], list[tuple[float, float]]]:
-    """Append the cash leg to the arrays and to the bounds.
-
-    Cash is the last entry everywhere and the only place it is added, because a
-    sentinel ticker name would collide with a real one: ``CASH`` is a legal
-    ticker in this market.
-    """
-
+    weights: NDArray[np.float64],
+    config: Optimization,
+    method: str,
+) -> ContinuousSolution | PipelineFailure:
     size = len(problem.tickers)
-    expected = np.zeros(size + 1)
-    if problem.expected_returns is not None:
-        expected[:size] = problem.expected_returns
-    covariance = np.zeros((size + 1, size + 1))
-    if problem.covariance is not None:
-        covariance[:size, :size] = problem.covariance
-    bounds = [
-        (float(low), float(high))
-        for low, high in zip(problem.lower, problem.upper, strict=True)
-    ]
-    return expected, covariance, [*bounds, (problem.cash.floor, problem.cash.cap)]
+    if weights.shape != (size + 1,):
+        return _solver_failure(
+            f"the solver returned {weights.size} weights for {size} assets "
+            "and one cash leg"
+        )
+    return ContinuousSolution(
+        objective=problem.objective,
+        tickers=problem.tickers,
+        weights=weights[:size],
+        cash_weight=float(weights[size]),
+        solver=str(config.solver),
+        method=method,
+    )
 
 
-def solve(
+def _pypfopt_solution(
     problem: OptimizationProblem,
     config: Optimization,
 ) -> ContinuousSolution | PipelineFailure:
-    """Solve the continuous program: the one entry point that touches a solver.
+    """Solve the two objectives PyPortfolioOpt expresses directly.
 
-    Every library type stays inside this function's body, so replacing the
-    backend is a change here and nowhere else. A solver that raises, refuses the
-    problem, or cannot take the configured iteration limit comes back as
-    ``OPTIMIZATION_FAILED``, never as a partly solved weight vector.
+    ``min_volatility`` and ``efficient_return`` minimise the variance subject to
+    the rows this module supplies, with no variable transformation, so every row
+    reaches the solver exactly as stated.
     """
 
-    if problem.objective is not ObjectiveType.MINIMIZE_VOLATILITY:
-        return _solver_failure(
-            f"the {problem.objective} objective has no solver path in this "
-            "adapter; only MINIMIZE_VOLATILITY is wired"
-        )
-
-    limit_option = _ITERATION_LIMIT_OPTION[config.solver]
-    if config.max_iterations is not None and limit_option is None:
-        return _solver_failure(
-            f"the {config.solver} solver accepts no iteration limit, so "
-            "max_iterations cannot be honoured; use CLARABEL, OSQP, or SCS"
-        )
-
-    expected, covariance, bounds = _extended(problem)
-    solver_options = (
-        {}
-        if config.max_iterations is None or limit_option is None
-        else {limit_option: config.max_iterations}
-    )
-    size = len(problem.tickers)
-
-    # Imported here, not at module scope: the problem types are used by stages
-    # and tests that never solve anything, and cvxpy is the most expensive
-    # import in the dependency set. The library ships no type information, which
-    # is one more reason nothing of it appears in a signature above.
     from pypfopt import EfficientFrontier  # type: ignore[import-untyped]
 
+    program = _program(problem)
+    bounds = list(zip(program.lower, program.upper, strict=True))
     try:
         frontier = EfficientFrontier(
-            expected,
-            covariance,
+            program.expected,
+            program.covariance,
             weight_bounds=bounds,
             solver=str(config.solver),
-            solver_options=solver_options,
+            solver_options=_options(config),
         )
-        # ``min_volatility`` reads only the covariance; the expected returns are
-        # zeros when the objective has not required them, and no decision reads
-        # them, so nothing is substituted for a missing value.
-        frontier.min_volatility()
+        for row in constraint_rows(problem):
+            frontier.add_constraint(row)
+        if problem.objective is ObjectiveType.TARGET_RETURN:
+            target = binding_scalar(
+                problem.constraints, "MIN_EXPECTED_RETURN", tightest="max"
+            )
+            assert target is not None
+            frontier.efficient_return(target_return=float(target[0]))
+            method = "efficient_return"
+        else:
+            frontier.min_volatility()
+            method = "min_volatility"
         weights = np.asarray(frontier.weights, dtype=np.float64)
     except Exception as error:
         # One boundary, several error types: pypfopt raises OptimizationError or
@@ -453,21 +765,190 @@ def solve(
             f"the {config.solver} solver reported {type(error).__name__}; "
             "no weights were produced"
         )
+    return _check_weights(problem, weights, config, method)
 
-    if weights.shape != (size + 1,):
+
+def _tangency(
+    problem: OptimizationProblem,
+    config: Optimization,
+) -> ContinuousSolution | PipelineFailure:
+    """Maximise the Sharpe ratio over the box and the rows.
+
+    The ratio is quasiconcave, not concave, so it is not written as an objective.
+    Instead the program answers a feasibility question — "is there a portfolio
+    whose excess return is at least ``t`` times its standard deviation?" — which
+    is a second-order cone and therefore convex. Bisection on ``t`` finds the
+    largest feasible ratio, and at that ratio the program maximises excess return
+    so the answer is a single vertex rather than an arbitrary feasible point.
+
+    This path exists because PyPortfolioOpt's max-Sharpe transform rescales the
+    weight variable by a factor, which is exact for a homogeneous row such as a
+    sector cap and wrong for a row with a constant term such as an active-weight
+    cap, a turnover limit, or a variance cap. Solving it here keeps every row
+    meaning what it says.
+    """
+
+    cp = _cvxpy()
+
+    program = _program(problem)
+    size = program.size
+    excess = program.expected - problem.risk_free_rate
+    # Any matrix L with L'L = covariance is enough for the cone; the square root
+    # is taken through the eigenvalues so a singular covariance (the cash leg is
+    # a zero row) is not an error.
+    eigenvalues, vectors = np.linalg.eigh(program.covariance)
+    root = np.diag(np.sqrt(np.clip(eigenvalues, 0.0, None))) @ vectors.T
+
+    rows = constraint_rows(problem)
+    w = cp.Variable(size + 1)
+
+    def feasible(ratio: float) -> tuple[str, NDArray[np.float64] | None]:
+        constraints = [
+            cp.sum(w) == 1,
+            w >= program.lower,
+            w <= program.upper,
+            *(row(w) for row in rows),
+            cp.SOC(excess @ w, ratio * (root @ w)),
+        ]
+        attempt = cp.Problem(cp.Maximize(excess @ w), constraints)
+        try:
+            with warnings.catch_warnings():
+                # At the tangent the cone is nearly degenerate, and cvxpy warns
+                # that the answer may be inaccurate. The status below is what
+                # decides whether the answer is used, so the warning is noise
+                # that would otherwise reach a caller's stderr on every run.
+                warnings.simplefilter("ignore")
+                attempt.solve(solver=str(config.solver), **_options(config))
+        except Exception:
+            # Near the maximum the cone is tangent to the box and the solver
+            # reports a numerical failure instead of "infeasible". Both mean the
+            # same thing for a bracketing step — this ratio was not attained —
+            # and the bisection then narrows from below, so a failure at the
+            # boundary costs precision, never correctness.
+            return "failed", None
+        value = None if w.value is None else np.asarray(w.value, dtype=np.float64)
+        return str(attempt.status), value
+
+    status, weights = feasible(0.0)
+    if status not in ("optimal", "optimal_inaccurate") or weights is None:
         return _solver_failure(
-            f"the solver returned {weights.shape[0]} weights for {size} assets "
-            "and one cash leg"
+            "no portfolio holds a positive expected return above the "
+            f"{problem.risk_free_rate} risk-free rate, so the Sharpe ratio has "
+            "no maximum to solve for"
         )
 
-    return ContinuousSolution(
-        objective=problem.objective,
-        tickers=problem.tickers,
-        weights=weights[:size],
-        cash_weight=float(weights[size]),
-        solver=str(config.solver),
-        method="min_volatility",
+    high = 1.0
+    for _ in range(40):
+        status, _ = feasible(high)
+        if status in ("optimal", "optimal_inaccurate"):
+            high *= 2.0
+            continue
+        break
+    else:
+        return _solver_failure("the Sharpe ratio search did not bracket a maximum")
+
+    low = 0.0
+    best = weights
+    for _ in range(60):
+        middle = 0.5 * (low + high)
+        status, candidate = feasible(middle)
+        if status in ("optimal", "optimal_inaccurate") and candidate is not None:
+            low = middle
+            best = candidate
+        else:
+            high = middle
+        if high - low <= 1e-9 * max(1.0, high):
+            break
+
+    return _check_weights(problem, best, config, "max_sharpe")
+
+
+def _direct_solve(
+    problem: OptimizationProblem,
+    config: Optimization,
+) -> ContinuousSolution | PipelineFailure:
+    """Solve the objectives PyPortfolioOpt does not express directly.
+
+    Tracking error and turnover are objectives over a weight *difference*, and
+    neither is a variance minimisation of the weight vector, so both are written
+    here with the same row list the other path uses.
+    """
+
+    cp = _cvxpy()
+
+    program = _program(problem)
+    size = program.size
+    w = cp.Variable(size + 1)
+    rows = constraint_rows(problem)
+    constraints = [
+        cp.sum(w) == 1,
+        w >= program.lower,
+        w <= program.upper,
+        *(row(w) for row in rows),
+    ]
+
+    if problem.objective is ObjectiveType.MINIMIZE_TRACKING_ERROR:
+        if program.benchmark is None:
+            return _solver_failure(
+                "a tracking-error objective needs benchmark weights, and none "
+                "reached the solver"
+            )
+        difference = w - program.benchmark
+        objective = cp.quad_form(difference, cp.psd_wrap(program.covariance))
+        method = "tracking_error"
+    elif problem.objective is ObjectiveType.MINIMIZE_TURNOVER:
+        objective = cp.sum(cp.abs(w - program.current))
+        method = "turnover"
+    else:
+        return _solver_failure(
+            f"the {problem.objective} objective has no solver path"
+        )
+
+    attempt = cp.Problem(cp.Minimize(objective), constraints)
+    try:
+        attempt.solve(solver=str(config.solver), **_options(config))
+    except Exception as error:
+        return _solver_failure(
+            f"the {config.solver} solver reported {type(error).__name__}; "
+            "no weights were produced"
+        )
+    if w.value is None or attempt.status not in ("optimal", "optimal_inaccurate"):
+        return _solver_failure(
+            f"the {config.solver} solver reported {attempt.status}; no weights "
+            "were produced"
+        )
+    return _check_weights(
+        problem, np.asarray(w.value, dtype=np.float64), config, method
     )
+
+
+def solve(
+    problem: OptimizationProblem,
+    config: Optimization,
+) -> ContinuousSolution | PipelineFailure:
+    """Solve the continuous program: the one entry point that touches a solver.
+
+    Every library type stays inside these functions, so replacing the backend is
+    a change here and nowhere else. A solver that raises, refuses the problem, or
+    cannot take the configured iteration limit comes back as
+    ``OPTIMIZATION_FAILED``, never as a partly solved weight vector.
+    """
+
+    limit_option = _ITERATION_LIMIT_OPTION[config.solver]
+    if config.max_iterations is not None and limit_option is None:
+        return _solver_failure(
+            f"the {config.solver} solver accepts no iteration limit, so "
+            "max_iterations cannot be honoured; use CLARABEL, OSQP, or SCS"
+        )
+
+    if problem.objective in (
+        ObjectiveType.MINIMIZE_VOLATILITY,
+        ObjectiveType.TARGET_RETURN,
+    ):
+        return _pypfopt_solution(problem, config)
+    if problem.objective is ObjectiveType.MAXIMIZE_SHARPE:
+        return _tangency(problem, config)
+    return _direct_solve(problem, config)
 
 
 def _invalid(message: str) -> PipelineFailure:
@@ -533,4 +1014,3 @@ def validate_solution(
             f"{problem.cash.cap}]"
         )
     return replace(solution, weights=clamped, cash_weight=cash)
-

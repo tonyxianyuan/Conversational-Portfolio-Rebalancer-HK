@@ -106,6 +106,8 @@ class FeasibilityContext:
     covariance: CovarianceResult | None = None
     betas: Mapping[str, Decimal] = field(default_factory=dict)
     factor_scores: Mapping[str, Mapping[str, float]] = field(default_factory=dict)
+    expected_returns: Mapping[str, float] = field(default_factory=dict)
+    lots_by_ticker: Mapping[str, int] = field(default_factory=dict)
 
     def weight(self, ticker: str) -> Decimal:
         return self.weights.get(ticker, Decimal(0))
@@ -148,6 +150,15 @@ def build_context(
             }
             for asset in validated.market_data.assets
             if asset.factor_exposures is not None
+        },
+        expected_returns={
+            asset.ticker: asset.expected_return_annual
+            for asset in validated.market_data.assets
+            if asset.expected_return_annual is not None
+        },
+        lots_by_ticker={
+            position.ticker: len(position.cost_lots or ())
+            for position in validated.portfolio_state.positions
         },
     )
 
@@ -203,6 +214,33 @@ def _scalar(
         if _is_tighter(candidate[0], best[0], tightest):
             best = candidate
     return best
+
+
+def binding_values(
+    constraints: Sequence[ParsedConstraint],
+    constraint_type: str,
+    *,
+    tightest: str,
+) -> dict[str, tuple[Decimal, str]]:
+    """Return the binding limit per target, as a public view of the rule.
+
+    The optimizer builds its constraint rows from the same binding rule the
+    analytic checks use, because two readings of one constraint set is how a
+    request is proven feasible by one stage and violated by the next.
+    """
+
+    return _values_by_target(constraints, constraint_type, tightest=tightest)
+
+
+def binding_scalar(
+    constraints: Sequence[ParsedConstraint],
+    constraint_type: str,
+    *,
+    tightest: str,
+) -> tuple[Decimal, str] | None:
+    """Return the binding limit of a target-less constraint."""
+
+    return _scalar(constraints, constraint_type, tightest=tightest)
 
 
 def check_budget_identity(
@@ -1049,6 +1087,76 @@ def check_risk_bounds(
                             ),
                         )
                     )
+
+    # A stated return floor is a linear function of the weights, so the highest
+    # return the box can reach settles it without a solver. Without this check a
+    # target above every attainable return would reach the optimizer, fail there,
+    # and be reported as rule 5 (solver failure) instead of rule 2 (contradiction).
+    minimum_return = _scalar(constraints, "MIN_EXPECTED_RETURN", tightest="max")
+    if minimum_return is not None:
+        missing = [
+            ticker for ticker in context.tickers
+            if ticker not in context.expected_returns
+        ]
+        if missing:
+            unknowns.append(
+                Diagnostic(
+                    code=ErrorCode.MISSING_EXPECTED_RETURN,
+                    message=(
+                        "user_objective: an expected-return limit cannot be "
+                        "evaluated because expected_return_annual is missing for "
+                        + ", ".join(missing)
+                    ),
+                    field_path="assets",
+                )
+            )
+        else:
+            highest = _extreme_exposure(
+                scores={
+                    ticker: to_decimal(context.expected_returns[ticker])
+                    for ticker in context.tickers
+                },
+                floors=floors,
+                caps=caps,
+                cash_floor=cash_floor,
+                cash_cap=cash_cap,
+                maximise=True,
+            )
+            if highest < minimum_return[0] - tolerance:
+                violations.append(
+                    Violation(
+                        constraint_ids=(minimum_return[1],),
+                        message=(
+                            f"minimum expected return {minimum_return[0]} is "
+                            f"above the highest return {highest} the bounds allow"
+                        ),
+                    )
+                )
+
+    # A realized-gain cap is decided by the sells the proposal actually makes, so
+    # it belongs to post-trade verification. What is decidable here is whether the
+    # cost basis needed to compute it exists at all: a held position without lots
+    # would make the cap unevaluable, and returning OK with an unevaluated hard
+    # constraint is the one outcome §4.0 rule 3 forbids.
+    gain_cap = _scalar(constraints, "MAX_REALIZED_GAIN_HKD", tightest="min")
+    if gain_cap is not None:
+        missing_lots = [
+            ticker
+            for ticker in context.tickers
+            if context.weight(ticker) > 0 and not context.lots_by_ticker.get(ticker)
+        ]
+        if missing_lots:
+            unknowns.append(
+                Diagnostic(
+                    code=ErrorCode.MISSING_COST_LOT,
+                    message=(
+                        "portfolio_state.positions: cost_lots are missing for "
+                        + ", ".join(missing_lots)
+                        + ", so a realized-gain limit cannot be evaluated"
+                    ),
+                    field_path="positions",
+                )
+            )
 
     turnover = _scalar(constraints, "MAX_TURNOVER", tightest="min")
     if turnover is not None:

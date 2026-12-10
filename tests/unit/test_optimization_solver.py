@@ -92,6 +92,22 @@ def _normalized(
     return state, validated
 
 
+def _sector(
+    identifier: str,
+    constraint_type: str,
+    target: str,
+    value: str,
+) -> ParsedConstraint:
+    return ParsedConstraint(
+        id=identifier,
+        type=constraint_type,  # type: ignore[arg-type]
+        target=target,
+        value=Decimal(value),
+        unit=ConstraintUnit.DECIMAL,
+        source_text="test clause",
+    )
+
+
 def _constraint(
     identifier: str,
     constraint_type: str,
@@ -184,13 +200,150 @@ def test_an_iteration_limit_the_solver_has_no_option_for_is_refused() -> None:
     assert "max_iterations" in failure.diagnostics[0].message
 
 
-def test_an_unwired_objective_fails_closed() -> None:
-    """P3.1d wires the other four; until then they must not borrow min-variance."""
+def _targeted(
+    constraint_type: str,
+    value: str,
+    target: str | None = None,
+) -> ParsedConstraint:
+    return ParsedConstraint(
+        id="C1",
+        type=constraint_type,  # type: ignore[arg-type]
+        target=target,
+        value=Decimal(value),
+        unit=ConstraintUnit.DECIMAL,
+        source_text="test clause",
+    )
 
-    failure = _failure(
+
+def test_maximum_sharpe_is_the_tangency_portfolio() -> None:
+    """Closed form: w = Sigma^-1 (mu - rf) / 1' Sigma^-1 (mu - rf).
+
+    With AAA at 9% and 22% volatility, BBB at 6% and 16%, a 3% risk-free rate,
+    and a correlation of 0.25, the excess-return vector is (0.06, 0.03) and
+    Sigma = [[0.0484, 0.0088], [0.0088, 0.0256]]. Reading in the fixture order
+    (AAA, BBB) gives 0.57924 / 0.42076.
+    """
+
+    solution = _solution(
         _problem(objective=ObjectiveType.MAXIMIZE_SHARPE),
         _config(),
     )
 
-    assert failure.status == "OPTIMIZATION_FAILED"
-    assert "MAXIMIZE_SHARPE" in failure.diagnostics[0].message
+    assert solution.method == "max_sharpe"
+    assert solution.weights[0] == pytest.approx(0.57924, abs=1e-4)
+    assert solution.weights[1] == pytest.approx(0.42076, abs=1e-4)
+    assert solution.cash_weight == pytest.approx(0.0, abs=1e-6)
+
+
+def test_maximum_sharpe_leaves_cash_when_nothing_beats_the_risk_free_rate() -> None:
+    """Cash earns nothing, so a 3% risk-free rate makes it a dominated asset."""
+
+    solution = _solution(
+        _problem(objective=ObjectiveType.MAXIMIZE_SHARPE),
+        _config(),
+    )
+
+    assert solution.cash_weight < 1e-7
+
+
+def test_target_return_minimises_volatility_at_the_target() -> None:
+    """A 6% target sits above the minimum-variance return of 6.89%? No.
+
+    The minimum-variance mix already returns 6.89%, so the target binds only
+    because cash is admissible: cash lowers variance and the floor has to be met
+    exactly, which the solver does at 0.3719 / 0.4422 / 0.1859.
+    """
+
+    solution = _solution(
+        _problem(
+            objective=ObjectiveType.TARGET_RETURN,
+            constraints=[_targeted("MIN_EXPECTED_RETURN", "0.06")],
+        ),
+        _config(),
+    )
+
+    achieved = 0.09 * solution.weights[0] + 0.06 * solution.weights[1]
+    assert solution.method == "efficient_return"
+    assert achieved == pytest.approx(0.06, abs=1e-6)
+    assert solution.cash_weight > 0.0
+    assert solution.weights[0] == pytest.approx(0.3719, abs=1e-3)
+
+
+def test_a_target_return_without_a_stated_target_is_data_insufficient() -> None:
+    state, validated = _normalized()
+    outcome = build_problem(
+        state, validated, [], ObjectiveType.TARGET_RETURN
+    )
+
+    assert isinstance(outcome, PipelineFailure)
+    assert outcome.status == "DATA_INSUFFICIENT"
+    assert outcome.diagnostics[0].code is ErrorCode.MISSING_EXPECTED_RETURN
+
+
+def test_minimum_tracking_error_matches_the_benchmark() -> None:
+    """The benchmark is feasible inside the box, so distance zero is attainable."""
+
+    solution = _solution(
+        _problem(objective=ObjectiveType.MINIMIZE_TRACKING_ERROR),
+        _config(),
+    )
+
+    assert solution.method == "tracking_error"
+    assert solution.weights[0] == pytest.approx(0.40, abs=1e-6)
+    assert solution.weights[1] == pytest.approx(0.35, abs=1e-6)
+    # The benchmark invests 0.75, so it carries 0.25 cash by construction.
+    assert solution.cash_weight == pytest.approx(0.25, abs=1e-6)
+
+
+def test_minimum_turnover_moves_only_what_a_limit_forces() -> None:
+    """AAA must fall from 0.12 to 0.05; the rest of the book is left alone."""
+
+    solution = _solution(
+        _problem(
+            objective=ObjectiveType.MINIMIZE_TURNOVER,
+            constraints=[
+                _targeted("MAX_POSITION_WEIGHT", "0.05", target="AAA"),
+                _targeted("MIN_CASH_WEIGHT", "0.08"),
+                _targeted("MAX_CASH_WEIGHT", "0.08"),
+            ],
+        ),
+        _config(),
+    )
+
+    assert solution.method == "turnover"
+    assert solution.weights[0] == pytest.approx(0.05, abs=1e-6)
+    assert solution.weights[1] == pytest.approx(0.87, abs=1e-6)
+    assert solution.cash_weight == pytest.approx(0.08, abs=1e-6)
+
+
+def test_a_sector_cap_reaches_the_solver_as_a_row() -> None:
+    """Technology holds only AAA, so the cap is a direct bound on its weight."""
+
+    solution = _solution(
+        _problem(
+            constraints=[
+                _sector("C1", "MAX_SECTOR_WEIGHT", "Technology", "0.06"),
+                _targeted("MAX_CASH_WEIGHT", "0.30"),
+            ]
+        ),
+        _config(),
+    )
+
+    assert solution.weights[0] == pytest.approx(0.06, abs=1e-6)
+
+
+def test_a_beta_cap_reaches_the_solver_as_a_row() -> None:
+    """Beta 0.5 needs cash: BBB alone still carries 0.80, so the cap binds."""
+
+    solution = _solution(
+        _problem(
+            constraints=[
+                _targeted("MAX_BETA", "0.5"),
+                _targeted("MAX_CASH_WEIGHT", "0.40"),
+            ]
+        ),
+        _config(),
+    )
+
+    beta = 1.10 * solution.weights[0] + 0.80 * solution.weights[1]
+    assert beta == pytest.approx(0.5, abs=1e-6)
