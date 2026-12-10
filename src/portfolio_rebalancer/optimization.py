@@ -29,8 +29,9 @@ Sum-to-one                      the box must be able to hold the whole budget
 ==============================  =============================================
 """
 
+import math
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from decimal import Decimal
 
 import numpy as np
@@ -467,3 +468,69 @@ def solve(
         solver=str(config.solver),
         method="min_volatility",
     )
+
+
+def _invalid(message: str) -> PipelineFailure:
+    """Return §4.0 rule 6: the solver answered, but not with a usable point."""
+
+    return _failure(
+        ErrorCode.SOLVER_RESULT_INVALID,
+        "NUMERICAL_ERROR",
+        message,
+        None,
+    )
+
+
+def validate_solution(
+    solution: ContinuousSolution,
+    problem: OptimizationProblem,
+) -> ContinuousSolution | PipelineFailure:
+    """Refuse a solver answer the contract cannot use (P3.1c).
+
+    Three shapes are checked: every weight is finite, every weight is inside the
+    box, and the weights plus cash still hold the budget. The tolerance is the
+    configured ``weight_sum`` one, the same figure §5.1 uses, because a solver
+    that returns a cash leg of -3e-13 against a floor of zero is reporting
+    residual noise rather than a breach. Rejecting that noise would reject every
+    honest answer; accepting a material breach would ship an impossible one.
+
+    Within the tolerance the point is *clamped*, so the allocation stage never
+    sees a weight outside its own bounds. Cash is then recomputed from the
+    clamped weights, which keeps §5.1's identity exact instead of approximate,
+    and the solver's own cash value is compared with that recomputation before
+    the answer is passed on.
+    """
+
+    size = len(problem.tickers)
+    weights = np.asarray(solution.weights, dtype=np.float64)
+    if weights.shape != (size,):
+        return _invalid(
+            f"the solution carries {weights.size} weights for {size} assets"
+        )
+    if not np.all(np.isfinite(weights)) or not math.isfinite(solution.cash_weight):
+        return _invalid("the solution contains a non-finite weight")
+
+    tolerance = problem.tolerance
+    overshoot = float(
+        max(np.max(weights - problem.upper), np.max(problem.lower - weights))
+    )
+    if overshoot > tolerance:
+        return _invalid(
+            "the solution leaves its position bounds by "
+            f"{overshoot:.3g}, more than the {tolerance:.3g} tolerance"
+        )
+
+    clamped = np.clip(weights, problem.lower, problem.upper)
+    cash = 1.0 - float(clamped.sum())
+    if abs(cash - solution.cash_weight) > tolerance:
+        return _invalid(
+            "the weights and the cash leg do not sum to 1 within the "
+            f"{tolerance:.3g} tolerance"
+        )
+    if cash < problem.cash.floor - tolerance or cash > problem.cash.cap + tolerance:
+        return _invalid(
+            f"the cash leg is {cash:.6g}, outside [{problem.cash.floor}, "
+            f"{problem.cash.cap}]"
+        )
+    return replace(solution, weights=clamped, cash_weight=cash)
+

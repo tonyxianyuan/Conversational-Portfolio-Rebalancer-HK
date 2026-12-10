@@ -70,6 +70,7 @@ class ErrorCode(StrEnum):
 
     # Optimization stage.
     OPTIMIZATION_FAILED = "OPTIMIZATION_FAILED"
+    SOLVER_RESULT_INVALID = "SOLVER_RESULT_INVALID"
 
     # Contract and lifecycle conditions.
     CONTRACT_SCHEMA_ERROR = "CONTRACT_SCHEMA_ERROR"
