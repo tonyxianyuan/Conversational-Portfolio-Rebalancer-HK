@@ -15,7 +15,7 @@ from jsonschema import Draft202012Validator, FormatChecker
 
 from portfolio_rebalancer.codes import ErrorCode
 from portfolio_rebalancer.models import Diagnostic
-from portfolio_rebalancer.serialization import build_placeholder_response
+from portfolio_rebalancer.serialization import build_input_error_response
 
 ROOT = Path(__file__).resolve().parents[2]
 RESPONSE_SCHEMA_PATH = ROOT / "schemas" / "rebalancing_response.schema.json"
@@ -66,7 +66,6 @@ DOCUMENTED_CODES = {
     "MALFORMED_RANGE",
     "CONTRACT_SCHEMA_ERROR",
     "OUTPUT_VALIDATION_FAILED",
-    "PHASE1_PLACEHOLDER",
 }
 
 
@@ -97,7 +96,15 @@ def test_response_schema_rejects_a_free_form_code() -> None:
     schema = json.loads(RESPONSE_SCHEMA_PATH.read_text(encoding="utf-8"))
     validator = Draft202012Validator(schema, format_checker=FormatChecker())
 
-    response = build_placeholder_response(data_timestamp=None)
+    response = build_input_error_response(
+        [
+            Diagnostic(
+                code=ErrorCode.INVALID_FIELD_VALUE,
+                message="base_currency must be HKD",
+                field_path="base_currency",
+            )
+        ]
+    )
     assert not list(validator.iter_errors(response))
 
     response["errors"][0]["code"] = "not-a-code"  # type: ignore[index]

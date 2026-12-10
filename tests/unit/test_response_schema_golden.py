@@ -1,4 +1,13 @@
-"""Golden responses must validate against the public response schema."""
+"""Golden responses must validate against the public response schema.
+
+Two different files answer two different questions. ``ok_valid_minimal.json`` is
+the live response for the shipped fixture and is pinned to the pipeline, so it
+moves whenever the pipeline does. ``documented_response_exemplar.json`` is the
+hand-written illustration of the full response form — metrics, exposures, gain
+and loss, execution notes — which no stage produces yet; the schema-shape tests
+read it because Phase 4 and Phase 5 have not filled those fields, and keeping it
+separately stops the schema tests from quietly becoming tests of the pipeline.
+"""
 
 import json
 from datetime import UTC, datetime
@@ -15,7 +24,11 @@ ROOT = Path(__file__).resolve().parents[2]
 GOLDEN_DIR = ROOT / "tests" / "golden"
 RESPONSE_SCHEMA_PATH = ROOT / "schemas" / "rebalancing_response.schema.json"
 
-GOLDEN_FILES = ["ok_valid_minimal.json", "infeasible_constraints.json"]
+GOLDEN_FILES = [
+    "ok_valid_minimal.json",
+    "documented_response_exemplar.json",
+    "infeasible_constraints.json",
+]
 EXAMPLES_DIR = ROOT / "examples"
 INPUT_FILENAMES = (
     "portfolio_state.json",
@@ -75,22 +88,22 @@ DEGREE_METRICS = (
 RATIO_METRICS = ("sharpe_ratio", "sortino_ratio", "beta")
 
 
-def _ok_golden() -> dict[str, Any]:
-    path = GOLDEN_DIR / "ok_valid_minimal.json"
+def _exemplar() -> dict[str, Any]:
+    path = GOLDEN_DIR / "documented_response_exemplar.json"
     response: dict[str, Any] = json.loads(path.read_text(encoding="utf-8"))
     return response
 
 
 @pytest.mark.parametrize("metric", DEGREE_METRICS + RATIO_METRICS)
 def test_golden_metric_units_match_the_contract(metric: str) -> None:
-    metrics = _ok_golden()["pre_post_metrics"]
+    metrics = _exemplar()["pre_post_metrics"]
     expected = "RATIO" if metric in RATIO_METRICS else "DECIMAL"
 
     assert metrics[metric]["unit"] == expected
 
 
 def test_unknown_metric_unit_is_rejected() -> None:
-    response = _ok_golden()
+    response = _exemplar()
     response["pre_post_metrics"]["expected_return"]["unit"] = "PERCENT"
 
     errors = list(_validator().iter_errors(response))
@@ -99,7 +112,7 @@ def test_unknown_metric_unit_is_rejected() -> None:
 
 
 def test_lower_case_order_sequence_entry_is_rejected() -> None:
-    response = _ok_golden()
+    response = _exemplar()
     response["execution_notes"]["order_sequence"] = ["sell aaa"]
 
     errors = list(_validator().iter_errors(response))
@@ -108,7 +121,7 @@ def test_lower_case_order_sequence_entry_is_rejected() -> None:
 
 
 def test_duplicate_order_sequence_entry_is_rejected() -> None:
-    response = _ok_golden()
+    response = _exemplar()
     response["execution_notes"]["order_sequence"] = ["SELL AAA", "SELL AAA"]
 
     errors = list(_validator().iter_errors(response))
@@ -127,6 +140,20 @@ def test_the_live_infeasible_response_matches_the_golden() -> None:
     )
     golden = json.loads(
         (GOLDEN_DIR / "infeasible_constraints.json").read_text(encoding="utf-8")
+    )
+
+    assert live == golden
+
+
+def test_the_live_ok_response_matches_the_golden() -> None:
+    """The success golden is generated, so drift in it must be deliberate."""
+
+    paths = tuple(EXAMPLES_DIR / "valid_minimal" / name for name in INPUT_FILENAMES)
+    live = json.loads(
+        run_from_files(*paths, now=datetime(2026, 11, 27, 21, 0, tzinfo=UTC))
+    )
+    golden = json.loads(
+        (GOLDEN_DIR / "ok_valid_minimal.json").read_text(encoding="utf-8")
     )
 
     assert live == golden

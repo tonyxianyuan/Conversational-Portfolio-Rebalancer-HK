@@ -1,18 +1,20 @@
-"""Assemble minimal responses and validate them against the output schema."""
+"""Assemble the response envelope and validate it against the output schema."""
 
 import json
 from collections.abc import Mapping, Sequence
 from dataclasses import asdict
 from datetime import UTC, datetime
-from decimal import Decimal
+from decimal import ROUND_HALF_EVEN, ROUND_HALF_UP, Decimal
 from functools import lru_cache
 from importlib.resources import files
 
 from jsonschema import Draft202012Validator, FormatChecker
 
 from portfolio_rebalancer.codes import ErrorCode
-from portfolio_rebalancer.models import Diagnostic
+from portfolio_rebalancer.discrete import Trade
+from portfolio_rebalancer.models import ConstraintUnit, Diagnostic, Rounding
 from portfolio_rebalancer.relaxation import Relaxation, RelaxationProposal
+from portfolio_rebalancer.verification import Check, ComplianceReport
 
 _SCHEMA_BUNDLE = files("portfolio_rebalancer.schemas")
 RESPONSE_SCHEMA_NAME = "rebalancing_response.schema.json"
@@ -116,36 +118,144 @@ def build_input_error_response(
     )
 
 
-def build_placeholder_response(
-    data_timestamp: datetime | None,
-    *,
-    assumptions: Sequence[str] = (),
-    warnings: Sequence[Diagnostic] = (),
-) -> dict[str, object]:
-    """Build the explicit Phase 1 placeholder for a normalized input set."""
+def _money(value: Decimal, decimals: int) -> float:
+    """Render an HKD amount at the configured decimals, half-up (Agent.md §5)."""
 
-    placeholder = Diagnostic(
-        code=ErrorCode.PHASE1_PLACEHOLDER,
-        message=(
-            "pipeline stops after normalization; optimization is not implemented"
-        ),
-        field_path=None,
+    return float(value.quantize(Decimal(1).scaleb(-decimals), rounding=ROUND_HALF_UP))
+
+
+def _weight(value: Decimal, decimals: int) -> float:
+    """Render a fraction at the configured decimals, half-even (Agent.md §5)."""
+
+    return float(
+        value.quantize(Decimal(1).scaleb(-decimals), rounding=ROUND_HALF_EVEN)
     )
-    return _minimal_response(
-        status="DATA_INSUFFICIENT",
-        data_timestamp=data_timestamp,
-        assumptions=list(assumptions),
-        # Every non-OK status except INFEASIBLE must carry errors, so the
-        # placeholder diagnostic lives in `errors`. Normalization warnings are
-        # carried in `warnings`, which stays empty when there are none.
-        warnings=warnings,
-        errors=[placeholder],
-        rationale=(
-            "The four inputs passed boundary validation and normalization, but "
-            "this Phase 1 vertical slice intentionally stops before constraint "
-            "parsing and optimization; DATA_INSUFFICIENT is an explicit "
-            "placeholder status rather than a determination about data quality."
+
+
+def _trade_payload(
+    trade: Trade,
+    money_decimals: int,
+    weight_decimals: int,
+) -> dict[str, object]:
+    amount = _money(trade.notional_hkd, money_decimals)
+    share = (abs(trade.percent_of_portfolio_delta) * 100).quantize(
+        Decimal("0.01"), rounding=ROUND_HALF_EVEN
+    )
+    return {
+        "ticker": trade.ticker,
+        "action": trade.action,
+        "share_count": trade.share_count,
+        "notional_hkd": amount,
+        "percent_of_portfolio_delta": _weight(
+            trade.percent_of_portfolio_delta, weight_decimals
         ),
+        "rationale": (
+            f"{trade.action} {trade.share_count} {trade.ticker} shares for "
+            f"{amount} HKD, {share}% of pre-trade portfolio value, as part of the "
+            "lowest-deviation whole-lot plan that satisfies every stated limit."
+        ),
+    }
+
+
+def _check_payload(
+    check: Check,
+    money_decimals: int,
+    weight_decimals: int,
+) -> dict[str, object]:
+    if check.unit is ConstraintUnit.HKD:
+        decimals, render = money_decimals, _money
+    elif check.unit is ConstraintUnit.COUNT:
+        # A count of trades is whole; six decimal places would misdescribe it.
+        decimals, render = 0, _money
+    else:
+        decimals, render = weight_decimals, _weight
+    return {
+        "constraint_id": check.constraint_id,
+        "description": check.description,
+        "result": check.result,
+        "post_trade_value": (
+            None
+            if check.post_trade_value is None
+            else render(check.post_trade_value, decimals)
+        ),
+        "limit": None if check.limit is None else render(check.limit, decimals),
+        "buffer": None if check.buffer is None else render(check.buffer, decimals),
+        "unit": None if check.unit is None else check.unit.value,
+        "evidence": check.evidence,
+        "rechecked_after_rounding": True,
+    }
+
+
+def build_ok_response(
+    *,
+    trades: Sequence[Trade],
+    report: ComplianceReport,
+    data_timestamp: datetime | None,
+    assumptions: Sequence[str],
+    warnings: Sequence[Diagnostic],
+    rounding: Rounding,
+    note: str = "",
+) -> dict[str, object]:
+    """Assemble the ``OK`` envelope around the rounded, rechecked book.
+
+    Only the parts Phase 3 can produce are filled: the trade list and the
+    compliance check. Metrics, sector and factor exposures, the realised
+    gain/loss summary, and the execution notes stay ``null`` until Phase 4 and
+    Phase 5 supply them — an empty object there would claim an analysis nobody
+    performed. An ``OK`` status is refused unless every check passed, because a
+    proposal that is knowingly non-compliant is exactly what §4.6 forbids.
+    """
+
+    if not report.all_satisfied:
+        raise ValueError("an OK response requires every constraint to have passed")
+    return {
+        **_minimal_response(
+            status="OK",
+            data_timestamp=data_timestamp,
+            assumptions=list(assumptions),
+            warnings=warnings,
+            errors=None,
+            rationale=_ok_rationale(trades, report) + note,
+        ),
+        "proposed_trades": [
+            _trade_payload(trade, rounding.money_decimals, rounding.weight_decimals)
+            for trade in trades
+        ],
+        "constraint_compliance_check": {
+            "all_satisfied": True,
+            "rechecked_after_rounding": True,
+            "checks": [
+                _check_payload(
+                    check, rounding.money_decimals, rounding.weight_decimals
+                )
+                for check in report.checks
+            ],
+        },
+    }
+
+
+def _ok_rationale(
+    trades: Sequence[Trade],
+    report: ComplianceReport,
+) -> str:
+    """One paragraph stating what was done and what is not being claimed."""
+
+    if trades:
+        gestures = "; ".join(
+            f"{trade.action} {trade.share_count} {trade.ticker}" for trade in trades
+        )
+        move = f"The rounded plan is to {gestures}"
+    else:
+        move = "No trade improves the post-trade book over the current holdings"
+    return (
+        f"{move}. Each instruction is a whole number of board lots, sizes the "
+        "position as closely as a legal lot allows, and leaves the portfolio "
+        f"inside all {len(report.checks)} stated limit(s) after rounding, which "
+        "the compliance check re-derives from the rounded shares rather than "
+        "from the continuous target. These are decision support only: no order "
+        "was sent and a human must review the list before acting on it. Hong "
+        "Kong does not tax capital gains, so no tax amount is modelled, and no "
+        "performance is promised."
     )
 
 

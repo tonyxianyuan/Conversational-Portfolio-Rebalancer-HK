@@ -415,3 +415,37 @@ def propose(
         minimum_relaxation_basis=basis,
         requires_user_approval=True,
     )
+
+
+def propose_unlocated(constraints: Sequence[ParsedConstraint]) -> RelaxationProposal:
+    """Return the §4.8 object for a contradiction the analytic search cannot see.
+
+    A solver can prove that no portfolio satisfies the request while every
+    per-constraint check passes, because the conflict lies between limits rather
+    than between a limit and the data — pinned cash against a volatility cap, for
+    instance. ``propose`` only speaks when its checks find a violation, so this
+    fills the gap: every numeric limit is named as a candidate, and the basis
+    says plainly that no single change or pair was found. Proposing a number the
+    search never tested would be worse than proposing none.
+    """
+
+    numeric = tuple(item for item in constraints if item.value is not None)
+    identifiers = tuple(
+        sorted((item.id for item in numeric), key=canonical_id_key)
+    )
+    return RelaxationProposal(
+        infeasible_constraint_ids=identifiers,
+        explanation=(
+            "The solver proved that no portfolio satisfies every stated limit, "
+            "and the per-constraint checks found no limit that clashes with the "
+            "supplied data on its own; the conflict is between limits."
+        ),
+        relaxations=(),
+        minimum_relaxation_basis=(
+            f"Joint search: {len(identifiers)} numeric limit(s) are candidates. "
+            "No single change and no candidate pair cleared the request once the "
+            "solver enforced them together, so no supported value is proposed and "
+            "the request has to be restated by the user."
+        ),
+        requires_user_approval=True,
+    )

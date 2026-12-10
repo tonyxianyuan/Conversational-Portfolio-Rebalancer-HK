@@ -1,0 +1,62 @@
+{
+  "status": "OK",
+  "data_timestamp": "2026-11-27T21:00:00Z",
+  "assumptions": [
+    "Position weights are computed from unrounded market values and cash, before any serialization rounding."
+  ],
+  "warnings": [],
+  "proposed_trades": [
+    {
+      "ticker": "CCC",
+      "action": "SELL",
+      "share_count": 1000,
+      "notional_hkd": 80000.0,
+      "percent_of_portfolio_delta": -0.390244,
+      "rationale": "SELL 1000 CCC shares for 80000.0 HKD, 39.02% of pre-trade portfolio value, as part of the lowest-deviation whole-lot plan that satisfies every stated limit."
+    },
+    {
+      "ticker": "AAA",
+      "action": "BUY",
+      "share_count": 500,
+      "notional_hkd": 75000.0,
+      "percent_of_portfolio_delta": 0.365854,
+      "rationale": "BUY 500 AAA shares for 75000.0 HKD, 36.59% of pre-trade portfolio value, as part of the lowest-deviation whole-lot plan that satisfies every stated limit."
+    }
+  ],
+  "pre_post_metrics": null,
+  "sector_exposures_pre_post": null,
+  "factor_exposures": null,
+  "realized_gain_loss_summary": null,
+  "constraint_compliance_check": {
+    "all_satisfied": true,
+    "rechecked_after_rounding": true,
+    "checks": [
+      {
+        "constraint_id": "C1",
+        "description": "Technology sector at or below 0.45.",
+        "result": "PASS",
+        "post_trade_value": 0.439385,
+        "limit": 0.45,
+        "buffer": 0.010615,
+        "unit": "DECIMAL",
+        "evidence": "Sector weight is the sum of its members' post-trade weights (AAA).",
+        "rechecked_after_rounding": true
+      },
+      {
+        "constraint_id": "C2",
+        "description": "AAA at or below 0.5.",
+        "result": "PASS",
+        "post_trade_value": 0.439385,
+        "limit": 0.5,
+        "buffer": 0.060615,
+        "unit": "DECIMAL",
+        "evidence": "Post-trade weight recomputed from rounded shares and final cash: 90000.0 / 204831.82.",
+        "rechecked_after_rounding": true
+      }
+    ]
+  },
+  "execution_notes": null,
+  "one_paragraph_rationale": "The rounded plan is to SELL 1000 CCC; BUY 500 AAA. Each instruction is a whole number of board lots, sizes the position as closely as a legal lot allows, and leaves the portfolio inside all 2 stated limit(s) after rounding, which the compliance check re-derives from the rounded shares rather than from the continuous target. These are decision support only: no order was sent and a human must review the list before acting on it. Hong Kong does not tax capital gains, so no tax amount is modelled, and no performance is promised.",
+  "constraint_relaxation_proposal": null,
+  "errors": null
+}

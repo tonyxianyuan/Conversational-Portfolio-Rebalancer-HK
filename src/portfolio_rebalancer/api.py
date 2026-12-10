@@ -1,4 +1,4 @@
-"""Local four-file entry point for the Phase 1 validation slice."""
+"""Local four-file entry point: inputs in, a schema-valid response out."""
 
 import argparse
 import json
@@ -12,10 +12,13 @@ from pathlib import Path
 
 from portfolio_rebalancer.codes import ErrorCode
 from portfolio_rebalancer.constraints import (
+    ParsedConstraint,
     check_text_agreement,
     parse_objective_text,
 )
+from portfolio_rebalancer.discrete import RoundedPortfolio, allocate
 from portfolio_rebalancer.feasibility import (
+    FeasibilityContext,
     assess_feasibility,
     build_context,
     constraints_from_objective,
@@ -25,19 +28,34 @@ from portfolio_rebalancer.logging_config import (
     configure_logging,
     new_request_id,
 )
-from portfolio_rebalancer.models import CalculationConfig, Diagnostic, PipelineFailure
-from portfolio_rebalancer.normalization import ASSUMPTION_ZERO_COSTS, normalize
-from portfolio_rebalancer.relaxation import propose
+from portfolio_rebalancer.models import (
+    CalculationConfig,
+    Diagnostic,
+    ObjectiveType,
+    PipelineFailure,
+)
+from portfolio_rebalancer.normalization import (
+    ASSUMPTION_ZERO_COSTS,
+    NormalizedState,
+    normalize,
+)
+from portfolio_rebalancer.optimization import build_problem, solve
+from portfolio_rebalancer.relaxation import propose, propose_unlocated
 from portfolio_rebalancer.serialization import (
     ResponseValidationError,
     build_input_error_response,
+    build_ok_response,
     build_output_validation_failure_response,
     build_pipeline_failure_response,
-    build_placeholder_response,
     earliest_timestamp,
     serialize_response,
 )
-from portfolio_rebalancer.validation import InputError, validate_inputs
+from portfolio_rebalancer.validation import InputError, ValidatedInputs, validate_inputs
+from portfolio_rebalancer.verification import (
+    RepairAbandoned,
+    VerifiedProposal,
+    verify_with_repair,
+)
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -316,11 +334,145 @@ def run_from_files(
             )
         )
 
+    return _propose(
+        normalized,
+        result,
+        constraints,
+        context,
+        data_timestamp=timestamp,
+        assumptions=(*cost_assumptions, *normalized.assumptions),
+        warnings=normalized.warnings,
+        objective=_stated_objective(result, parsed.objective_type),
+    )
+
+
+def _stated_objective(
+    result: ValidatedInputs,
+    parsed: ObjectiveType | None,
+) -> ObjectiveType | PipelineFailure:
+    """Return the objective both channels agree on, or refuse the request.
+
+    ``structured`` and ``text`` are two ways to say the same thing, so a
+    disagreement is a request that needs restating rather than a value to pick.
+    Choosing one silently would optimize an objective the caller may not have
+    meant, which is the failure mode §4.0 rule 1 exists to prevent.
+    """
+
+    structured = result.user_objective.objective_type
+    if structured is not None and parsed is not None and structured is not parsed:
+        return PipelineFailure(
+            status="INPUT_ERROR",
+            diagnostics=(
+                Diagnostic(
+                    code=ErrorCode.CONSTRAINT_TEXT_MISMATCH,
+                    message=(
+                        "user_objective: objective_type states "
+                        f"{structured.value} but the objective text states "
+                        f"{parsed.value}; the two channels must agree"
+                    ),
+                    field_path="objective_type",
+                ),
+            ),
+        )
+    chosen = structured if structured is not None else parsed
+    if chosen is None:
+        return PipelineFailure(
+            status="INPUT_ERROR",
+            diagnostics=(
+                Diagnostic(
+                    code=ErrorCode.INVALID_FIELD_VALUE,
+                    message=(
+                        "user_objective: no objective was stated in either "
+                        "objective_type or the objective text"
+                    ),
+                    field_path="objective_type",
+                ),
+            ),
+        )
+    return chosen
+
+
+def _propose(
+    normalized: NormalizedState,
+    result: ValidatedInputs,
+    constraints: Sequence[ParsedConstraint],
+    context: FeasibilityContext,
+    *,
+    data_timestamp: datetime | None,
+    assumptions: Sequence[str],
+    warnings: Sequence[Diagnostic],
+    objective: ObjectiveType | PipelineFailure,
+) -> str:
+    """Solve, round, recheck, and answer — or say why no answer is owed."""
+
+    if isinstance(objective, PipelineFailure):
+        return serialize_response(
+            build_pipeline_failure_response(
+                status=objective.status,
+                errors=objective.diagnostics,
+                data_timestamp=data_timestamp,
+                assumptions=assumptions,
+            )
+        )
+
+    def resolve(
+        candidate: tuple[ParsedConstraint, ...],
+    ) -> RoundedPortfolio | PipelineFailure:
+        """Run the whole chain for one candidate limit set."""
+
+        built = build_problem(normalized, result, candidate, objective)
+        if isinstance(built, PipelineFailure):
+            return built
+        solved = solve(built, result.calculation_config.optimization)
+        if isinstance(solved, PipelineFailure):
+            return solved
+        return allocate(normalized, result, solved, candidate)
+
+    outcome = verify_with_repair(normalized, result, constraints, resolve)
+    if isinstance(outcome, PipelineFailure):
+        # An INFEASIBLE verdict owes §4.8 an object even when the analytic
+        # search finds nothing to relax: a solver can prove limits clash where
+        # no single constraint look contradicts the data.
+        return serialize_response(
+            build_pipeline_failure_response(
+                status=outcome.status,
+                errors=outcome.diagnostics,
+                data_timestamp=data_timestamp,
+                assumptions=assumptions,
+                proposal=(
+                    propose(constraints, context) or propose_unlocated(constraints)
+                    if outcome.status == "INFEASIBLE"
+                    else None
+                ),
+            )
+        )
+    if isinstance(outcome, RepairAbandoned):
+        return serialize_response(
+            build_pipeline_failure_response(
+                status=outcome.failure.status,
+                errors=outcome.failure.diagnostics,
+                data_timestamp=data_timestamp,
+                assumptions=assumptions,
+                proposal=outcome.proposal,
+            )
+        )
+    assert isinstance(outcome, VerifiedProposal), outcome
+    repaired = (
+        " One stated limit was tightened by the amount the rounded book "
+        "overshot it and the target was solved again, which is what the "
+        "compliance check requires before a proposal may be issued."
+        if outcome.repairs
+        else ""
+    )
     return serialize_response(
-        build_placeholder_response(
-            timestamp,
-            assumptions=normalized.assumptions,
-            warnings=normalized.warnings,
+        build_ok_response(
+            trades=outcome.rounded.trades,
+            report=outcome.report,
+            data_timestamp=data_timestamp,
+            assumptions=(*assumptions,),
+            warnings=warnings,
+            rounding=result.calculation_config.rounding,
+            note=repaired,
         )
     )
 

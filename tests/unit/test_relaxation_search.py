@@ -5,7 +5,11 @@ from decimal import Decimal
 from portfolio_rebalancer.constraints import ParsedConstraint
 from portfolio_rebalancer.feasibility import FeasibilityContext
 from portfolio_rebalancer.models import ConstraintUnit
-from portfolio_rebalancer.relaxation import find_single_relaxations, select_best
+from portfolio_rebalancer.relaxation import (
+    find_single_relaxations,
+    propose_unlocated,
+    select_best,
+)
 
 TOLERANCE = Decimal("0.00000001")
 
@@ -194,3 +198,23 @@ def test_c10_sorts_after_c9() -> None:
 
 def test_nothing_to_rank_returns_none() -> None:
     assert select_best(()) is None
+
+
+def test_an_unlocated_conflict_still_produces_the_section_4_8_object() -> None:
+    """A solver can prove a clash the per-constraint checks cannot see.
+
+    Nothing is proposed in that case: naming a value the search never tested
+    would be worse than naming none, and §4.8 still requires the object.
+    """
+
+    constraints = [
+        _constraint("C1", "MAX_CASH_WEIGHT", "0"),
+        _constraint("C2", "MAX_VOLATILITY", "0.13"),
+    ]
+
+    proposal = propose_unlocated(constraints)
+
+    assert proposal.infeasible_constraint_ids == ("C1", "C2")
+    assert proposal.relaxations == ()
+    assert proposal.requires_user_approval is True
+    assert "no supported value is proposed" in proposal.minimum_relaxation_basis

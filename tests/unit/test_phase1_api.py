@@ -9,9 +9,11 @@ from jsonschema import Draft202012Validator, FormatChecker
 
 from portfolio_rebalancer import api
 from portfolio_rebalancer.api import main, run_from_files
+from portfolio_rebalancer.codes import ErrorCode
+from portfolio_rebalancer.models import Diagnostic
 from portfolio_rebalancer.serialization import (
     ResponseValidationError,
-    build_placeholder_response,
+    build_input_error_response,
     serialize_response,
 )
 
@@ -43,16 +45,19 @@ def _assert_valid_response(response: object) -> None:
     assert not errors, f"Invalid response: {errors}"
 
 
-def test_valid_files_return_explicit_phase1_placeholder() -> None:
+def test_valid_files_return_a_rechecked_proposal() -> None:
     response = json.loads(run_from_files(*_paths("valid_minimal")))
 
     _assert_valid_response(response)
-    assert response["status"] == "DATA_INSUFFICIENT"
-    assert response["proposed_trades"] == []
+    assert response["status"] == "OK"
     assert response["warnings"] == []
-    assert response["errors"][0]["code"] == "PHASE1_PLACEHOLDER"
-    assert "placeholder" in response["one_paragraph_rationale"].lower()
+    assert response["errors"] is None
     assert response["data_timestamp"] == "2026-11-27T21:00:00Z"
+    assert response["constraint_relaxation_proposal"] is None
+    check = response["constraint_compliance_check"]
+    assert check["all_satisfied"] is True
+    assert check["rechecked_after_rounding"] is True
+    assert {item["result"] for item in check["checks"]} == {"PASS"}
 
 
 def test_invalid_files_return_schema_valid_input_error() -> None:
@@ -97,7 +102,15 @@ def test_missing_file_returns_schema_valid_input_error(tmp_path: Path) -> None:
 
 
 def test_output_schema_validation_rejects_missing_required_key() -> None:
-    response = build_placeholder_response(data_timestamp=None)
+    response = build_input_error_response(
+        [
+            Diagnostic(
+                code=ErrorCode.INVALID_FIELD_VALUE,
+                message="base_currency must be HKD",
+                field_path="base_currency",
+            )
+        ]
+    )
     del response["status"]
 
     with pytest.raises(ResponseValidationError):
@@ -137,10 +150,10 @@ def test_byte_order_mark_is_tolerated(tmp_path: Path) -> None:
     response = json.loads(run_from_files(*paths))
 
     _assert_valid_response(response)
-    assert response["status"] == "DATA_INSUFFICIENT"
+    assert response["status"] == "OK"
 
 
-def test_main_emits_schema_valid_placeholder(
+def test_main_emits_a_schema_valid_proposal(
     capsys: pytest.CaptureFixture[str],
 ) -> None:
     exit_code = main([str(path) for path in _paths("valid_minimal")])
@@ -148,8 +161,8 @@ def test_main_emits_schema_valid_placeholder(
     response = json.loads(capsys.readouterr().out)
     assert exit_code == 0
     _assert_valid_response(response)
-    assert response["status"] == "DATA_INSUFFICIENT"
-    assert response["errors"][0]["code"] == "PHASE1_PLACEHOLDER"
+    assert response["status"] == "OK"
+    assert response["errors"] is None
 
 
 def test_data_timestamp_takes_the_earlier_input(tmp_path: Path) -> None:
@@ -219,7 +232,7 @@ def test_output_validation_failure_is_reported_instead_of_raised(
     def broken_response(*_: object, **__: object) -> dict[str, object]:
         return {"status": "OK"}
 
-    monkeypatch.setattr(api, "build_placeholder_response", broken_response)
+    monkeypatch.setattr(api, "build_ok_response", broken_response)
 
     exit_code = api.main([str(path) for path in _paths("valid_minimal")])
     captured = capsys.readouterr()
@@ -248,10 +261,10 @@ def test_structured_log_records_are_complete_and_value_free(
 
     record = records[-1]
     assert record["event"] == "validation_completed"
-    assert record["status"] == "DATA_INSUFFICIENT"
+    assert record["status"] == "OK"
     assert record["document_count"] == 4
-    assert record["error_count"] == 1
-    assert record["code"] == "PHASE1_PLACEHOLDER"
+    assert record["error_count"] == 0
+    assert record["code"] is None
     assert record["request_id"].startswith("req_")
     assert isinstance(record["duration_ms"], float)
     assert record["level"] == "INFO"
@@ -262,34 +275,35 @@ def test_structured_log_records_are_complete_and_value_free(
         assert leaked not in captured.err
 
     # stdout stays pure JSON: the log never shares that channel.
-    assert json.loads(captured.out)["status"] == "DATA_INSUFFICIENT"
+    assert json.loads(captured.out)["status"] == "OK"
 
 
 NOW = datetime(2026, 11, 27, 21, 0, tzinfo=UTC)
 
 
 @pytest.mark.parametrize("example", ["valid_minimal"])
-def test_normalized_examples_still_return_the_placeholder(example: str) -> None:
+def test_normalized_examples_return_a_proposal(example: str) -> None:
     response = json.loads(run_from_files(*_paths(example), now=NOW))
 
     _assert_valid_response(response)
-    assert response["status"] == "DATA_INSUFFICIENT"
-    assert response["errors"][0]["code"] == "PHASE1_PLACEHOLDER"
-    assert "optimization is not implemented" in response["errors"][0]["message"]
+    assert response["status"] == "OK"
     assert response["assumptions"], "normalization always registers assumptions"
     assert response["warnings"] == []
+    assert response["proposed_trades"], "a rounded plan is the point of the call"
 
 
-def test_missing_volatility_is_reported_as_a_warning() -> None:
+def test_missing_volatility_stops_the_request_without_a_number() -> None:
     response = json.loads(run_from_files(*_paths("insufficient_data"), now=NOW))
 
     _assert_valid_response(response)
     assert response["status"] == "DATA_INSUFFICIENT"
-    assert [warning["code"] for warning in response["warnings"]] == [
-        "MISSING_VOLATILITY"
-    ]
-    assert response["warnings"][0]["field_path"] == "assets"
-    assert response["errors"][0]["code"] == "PHASE1_PLACEHOLDER"
+    # A failure carries the reason once, in `errors`; `warnings` stays empty so
+    # the same missing datum is not reported in both channels.
+    assert [error["code"] for error in response["errors"]] == ["MISSING_VOLATILITY"]
+    assert response["errors"][0]["field_path"] == "assets"
+    assert response["warnings"] == []
+    assert response["proposed_trades"] == []
+    assert response["constraint_compliance_check"] is None
 
 
 def test_zero_cost_assumption_is_recorded_when_costs_are_absent(
