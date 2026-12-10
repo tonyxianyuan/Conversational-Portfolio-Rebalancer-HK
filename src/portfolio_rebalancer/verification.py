@@ -443,22 +443,34 @@ def _check(item: ParsedConstraint, facts: _Facts) -> Check:
             facts,
             {t: to_decimal(facts.expected[t]) for t in state.tickers},
         )
-        evidence = "Expected return is the weighted sum of supplied asset returns."
+        evidence = (
+            "Expected return is the weighted sum of supplied asset returns. "
+            "Source: market_data.assets[].expected_return_annual, weighted by the "
+            "post-trade weights above."
+        )
     elif item.type == "MAX_VOLATILITY":
         value = _solve_vector_distance(facts)
         if value is None:
             return _unknown(item, "no covariance matrix was built")
-        evidence = "Volatility is sqrt(w' * covariance * w) on post-trade weights."
+        evidence = (
+            "Volatility is sqrt(w' * covariance * w) on post-trade weights. "
+            "Source: the covariance built from market_data correlation and "
+            "volatility, applied to the rounded weights."
+        )
     elif item.type in {"MIN_BETA", "MAX_BETA"}:
         value = _exposure(facts, facts.betas)
-        evidence = "Beta is the weighted sum of supplied asset betas."
+        evidence = (
+            "Beta is the weighted sum of supplied asset betas. "
+            "Source: market_data.assets[].beta, weighted by post-trade weights."
+        )
     elif item.type == "MAX_TRACKING_ERROR":
         value = _solve_vector_distance(facts, facts.benchmark)
         if value is None or facts.benchmark is None:
             return _unknown(item, "tracking error needs covariance and a benchmark")
         evidence = (
             "Tracking error is sqrt((w - b)' * covariance * (w - b)) with the "
-            "benchmark's implicit cash leg."
+            "benchmark's implicit cash leg. Source: "
+            "portfolio_state.benchmark.weights against the rounded weights."
         )
     elif item.type == "MAX_TURNOVER":
         distance = sum(
@@ -469,20 +481,34 @@ def _check(item: ParsedConstraint, facts: _Facts) -> Check:
             Decimal(0),
         ) + abs(state.cash_weight - facts.previous_cash)
         value = distance / 2
-        evidence = "One-way turnover is half the post-trade distance from today's book."
+        evidence = (
+            "One-way turnover is half the post-trade distance from today's book. "
+            "Source: portfolio_state.positions[].shares against the rounded share "
+            "counts, cash leg included."
+        )
     elif item.type == "MAX_TRADES":
         count = len(facts.trades)
         value = Decimal(count)
-        evidence = f"The rounded trade list holds {count} instruction(s)."
+        evidence = (
+            f"The rounded trade list holds {count} instruction(s). Source: "
+            "proposed_trades."
+        )
     elif item.type in {"MIN_CASH_WEIGHT", "MAX_CASH_WEIGHT"}:
         value = state.cash_weight
-        evidence = f"Cash weight is final cash {state.cash_hkd} / {state.nav_hkd}."
+        evidence = (
+            f"Cash weight is final cash {state.cash_hkd} / {state.nav_hkd}. "
+            "Source: the final cash left by proposed_trades and the fees charged "
+            "by calculation_config.transaction_costs."
+        )
     elif item.type == "MAX_TOP5_WEIGHT":
         largest = sorted(
             (state.weight(t) for t in state.tickers), reverse=True
         )[:5]
         value = sum(largest, Decimal(0))
-        evidence = "The five largest post-trade holding weights, summed."
+        evidence = (
+            "The five largest post-trade holding weights, summed. Source: the "
+            "rounded share counts, priced from market_data.assets[].price_hkd."
+        )
     elif item.type in {"MIN_FACTOR_EXPOSURE", "MAX_FACTOR_EXPOSURE"}:
         factor = item.target or ""
         scores = {
@@ -493,12 +519,19 @@ def _check(item: ParsedConstraint, facts: _Facts) -> Check:
         if len(scores) != len(state.tickers):
             return _unknown(item, f"the {factor} score is absent for a holding")
         value = _exposure(facts, scores)
-        evidence = f"{factor} exposure is the weighted sum of supplied scores."
+        evidence = (
+            f"{factor} exposure is the weighted sum of supplied scores. Source: "
+            "market_data.assets[].factor_exposures, weighted by post-trade weights."
+        )
     elif item.type == "MAX_REALIZED_GAIN_HKD":
         value = _realized_gain(facts)
         if value is None:
             return _unknown(item, "cost_lots do not cover the shares sold")
-        evidence = "FIFO relief over the rounded sells, from the supplied cost lots."
+        evidence = (
+            "FIFO relief over the rounded sells, from the supplied cost lots. "
+            "Source: portfolio_state.positions[].cost_lots by acquisition date, "
+            "against proposed_trades and market_data.assets[].price_hkd."
+        )
     else:
         return _unknown(item, f"{item.type} has no post-trade evaluator")
 
