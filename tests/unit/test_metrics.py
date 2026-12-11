@@ -22,6 +22,10 @@ from portfolio_rebalancer.metrics import (
 # cov = [[0.20*0.20, 0.50*0.20*0.10], [0.50*0.20*0.10, 0.10*0.10]]
 COVARIANCE = np.array([[0.04, 0.01], [0.01, 0.01]], dtype=np.float64)
 TOLERANCE = 1e-8
+ANNUALIZATION = 252
+# Three aligned periods. The portfolio return of each is 0.014, -0.016, 0.003
+# for a 60/40 book, which is the only arithmetic the series tests rely on.
+SERIES = ((0.01, 0.02), (-0.02, -0.01), (0.005, 0.0))
 
 
 def _inputs(
@@ -29,6 +33,8 @@ def _inputs(
     expected_returns: tuple[float | None, ...] = (0.10, 0.08),
     covariance: np.ndarray | None = COVARIANCE,
     benchmark: tuple[float, ...] | None = (0.5, 0.5),
+    series: tuple[tuple[float | None, ...], ...] | None = SERIES,
+    sortino_mar_annual: float = 0.0,
 ) -> MetricInputs:
     return MetricInputs(
         tickers=("AAA", "BBB"),
@@ -38,6 +44,9 @@ def _inputs(
         benchmark=benchmark,
         risk_free_rate_annual=0.03,
         tolerance=TOLERANCE,
+        series=series,
+        sortino_mar_annual=sortino_mar_annual,
+        annualization_factor=ANNUALIZATION,
     )
 
 
@@ -165,7 +174,9 @@ def test_zero_volatility_makes_sharpe_undefined_rather_than_infinite() -> None:
     sharpe = report.value("sharpe_ratio")
     assert sharpe.pre is None
     assert sharpe.method.endswith("has no denominator.")
-    assert [code.code for code in report.diagnostics] == [ErrorCode.ZERO_DENOMINATOR]
+    # Sharpe and Sortino both lack a denominator, for two different reasons.
+    assert {code.code for code in report.diagnostics} == {ErrorCode.ZERO_DENOMINATOR}
+    assert len(report.diagnostics) == 2
 
 
 def test_metric_units_are_fixed_per_metric() -> None:
@@ -178,6 +189,8 @@ def test_metric_units_are_fixed_per_metric() -> None:
         "beta": "RATIO",
         "tracking_error_vs_benchmark": "DECIMAL",
         "concentration_risk": "DECIMAL",
+        "sortino_ratio": "RATIO",
+        "max_drawdown_estimate": "DECIMAL",
     }
 
 
@@ -373,3 +386,89 @@ def test_analyse_reports_each_absent_input_once() -> None:
     codes = [item.code for item in report.diagnostics]
     # Tracking error and the sector comparisons share one benchmark absence.
     assert codes.count(ErrorCode.MISSING_BENCHMARK) == 1
+
+
+# --- Sortino and maximum drawdown (P4.1c) ---------------------------------
+
+# Book returns for the 60/40 book over SERIES, written out rather than derived.
+P0, P1, P2 = 0.014, -0.016, 0.003
+
+
+def test_sortino_divides_by_the_annualised_downside_deviation() -> None:
+    report = compare(_book((0.6, 0.4)), _book((0.6, 0.4)), _inputs())
+
+    downside = (P1**2 / 3) ** 0.5 * ANNUALIZATION**0.5
+    assert report.value("sortino_ratio").pre == pytest.approx(0.092 / downside)
+    assert report.value("sortino_ratio").unit == "RATIO"
+
+
+def test_sortino_uses_a_period_mar_derived_from_the_annual_one() -> None:
+    report = compare(
+        _book((0.6, 0.4)),
+        _book((0.6, 0.4)),
+        _inputs(sortino_mar_annual=0.05),
+    )
+
+    # mar_period = 0.05/252, so only the middle period falls short.
+    shortfall = P1 - 0.05 / ANNUALIZATION
+    downside = (shortfall**2 / 3) ** 0.5 * ANNUALIZATION**0.5
+    assert report.value("sortino_ratio").pre == pytest.approx((0.092 - 0.05) / downside)
+
+
+def test_max_drawdown_is_the_worst_peak_to_trough_decline() -> None:
+    report = compare(_book((0.6, 0.4)), _book((0.6, 0.4)), _inputs())
+
+    # The curve peaks at 1.014 and the next period multiplies it by 0.984, so the
+    # relative decline is exactly that period's loss; the third period recovers
+    # part of it and is not the worst.
+    assert report.value("max_drawdown_estimate").pre == pytest.approx(0.016)
+    assert report.value("max_drawdown_estimate").unit == "DECIMAL"
+
+
+def test_a_period_that_omits_a_held_asset_is_dropped_whole() -> None:
+    broken = (
+        (0.01, 0.02),
+        (-0.02, None),
+        (0.005, 0.0),
+    )
+
+    report = compare(
+        _book((0.6, 0.4)),
+        _book((0.6, 0.4)),
+        _inputs(series=broken),
+    )
+
+    # Only the two aligned periods survive, and neither one loses money, so the
+    # drawdown is zero and the Sortino denominator is zero.
+    assert report.value("max_drawdown_estimate").pre == 0.0
+    assert report.value("sortino_ratio").pre is None
+    assert {code.code for code in report.diagnostics} == {ErrorCode.ZERO_DENOMINATOR}
+
+
+def test_one_aligned_period_is_not_a_series() -> None:
+    report = compare(
+        _book((0.6, 0.4)),
+        _book((0.6, 0.4)),
+        _inputs(series=((0.01, 0.02), (-0.02, None))),
+    )
+
+    for name in ("sortino_ratio", "max_drawdown_estimate"):
+        assert report.value(name).pre is None, name
+    assert [code.code for code in report.diagnostics] == [
+        ErrorCode.MISSING_RETURN_SERIES
+    ]
+
+
+def test_an_absent_series_leaves_both_series_metrics_null() -> None:
+    report = compare(
+        _book((0.6, 0.4)),
+        _book((0.6, 0.4)),
+        _inputs(series=None),
+    )
+
+    assert report.value("sortino_ratio").pre is None
+    assert report.value("max_drawdown_estimate").pre is None
+    assert "return_series" in report.value("sortino_ratio").method
+    assert [code.code for code in report.diagnostics] == [
+        ErrorCode.MISSING_RETURN_SERIES
+    ]

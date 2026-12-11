@@ -102,6 +102,9 @@ class MetricInputs:
     factor_scores: Mapping[str, tuple[float | None, ...]] = field(
         default_factory=dict
     )
+    series: tuple[tuple[float | None, ...], ...] | None = None
+    sortino_mar_annual: float = 0.0
+    annualization_factor: int = 1
 
 
 @dataclass(frozen=True)
@@ -200,6 +203,28 @@ def build_inputs(state: NormalizedState, validated: ValidatedInputs) -> MetricIn
             )
             for name in FACTOR_NAMES
         },
+        series=_aligned_series(validated, tickers),
+        sortino_mar_annual=config.sortino_mar_annual,
+        annualization_factor=config.annualization_factor,
+    )
+
+
+def _aligned_series(
+    validated: ValidatedInputs,
+    tickers: Sequence[str],
+) -> tuple[tuple[float | None, ...], ...] | None:
+    """Return the supplied series with one column per universe ticker.
+
+    A row that omits a ticker becomes ``None`` in that column rather than a
+    dropped row or an implicit zero: a missing observation is not a flat day, and
+    a shorter row would silently give the portfolio a different weight vector.
+    """
+
+    series = validated.market_data.return_series
+    if series is None:
+        return None
+    return tuple(
+        tuple(row.returns.get(ticker) for ticker in tickers) for row in series.rows
     )
 
 
@@ -318,8 +343,89 @@ def _tracking_error(book: Book, inputs: MetricInputs) -> Measurement:
     return Measurement(0.0 if variance <= 0.0 else math.sqrt(variance))
 
 
+_RETURN_SERIES_ABSENT = (
+    "market_data.return_series: the series is absent or does not cover every "
+    "held asset for at least two observations"
+)
+
+
+def _period_returns(book: Book, inputs: MetricInputs) -> tuple[float, ...] | None:
+    """The book's own return in each aligned period, at today's weights.
+
+    A period that omits a held asset is not aligned and is dropped whole: filling
+    the gap with zero would invent a flat day and quietly change the weights of
+    every other name in that period.
+    """
+
+    if inputs.series is None:
+        return None
+    held = _held(book, inputs.tolerance)
+    aligned: list[float] = []
+    for row in inputs.series:
+        total = 0.0
+        for index, weight in held:
+            value = row[index]
+            if value is None:
+                break
+            total += weight * value
+        else:
+            aligned.append(total)
+    return tuple(aligned) if len(aligned) >= 2 else None
+
+
+def _sortino_ratio(book: Book, inputs: MetricInputs) -> Measurement:
+    """Excess over the minimum acceptable return, per unit of downside deviation."""
+
+    expected = _expected_return(book, inputs)
+    if expected.value is None:
+        return expected
+    periods = _period_returns(book, inputs)
+    if periods is None:
+        return _unavailable(
+            ErrorCode.MISSING_RETURN_SERIES, _RETURN_SERIES_ABSENT, "return_series"
+        )
+    mar_period = inputs.sortino_mar_annual / inputs.annualization_factor
+    squares = [
+        min(period - mar_period, 0.0) ** 2 for period in periods
+    ]
+    downside = math.sqrt(sum(squares) / len(squares)) * math.sqrt(
+        inputs.annualization_factor
+    )
+    if not math.isfinite(downside):
+        return _unavailable(
+            ErrorCode.METRIC_NOT_FINITE,
+            "the downside deviation is not a finite number, so the Sortino "
+            "ratio cannot be reported",
+            "return_series",
+        )
+    if downside == 0.0:
+        return _unavailable(
+            ErrorCode.ZERO_DENOMINATOR,
+            "every observed period met the minimum acceptable return, so "
+            "downside deviation is zero and the Sortino ratio has no "
+            "denominator",
+            "return_series",
+        )
+    return Measurement((expected.value - inputs.sortino_mar_annual) / downside)
+
+
+def _max_drawdown(book: Book, inputs: MetricInputs) -> Measurement:
+    """Largest peak-to-trough decline of the fixed-weight equity curve."""
+
+    periods = _period_returns(book, inputs)
+    if periods is None:
+        return _unavailable(
+            ErrorCode.MISSING_RETURN_SERIES, _RETURN_SERIES_ABSENT, "return_series"
+        )
+    equity, peak, worst = 1.0, 1.0, 0.0
+    for period in periods:
+        equity *= 1.0 + period
+        peak = max(peak, equity)
+        worst = max(worst, (peak - equity) / peak)
+    return Measurement(worst)
+
+
 def _concentration(book: Book, inputs: MetricInputs) -> Measurement:
-    """Sum of the five largest holding weights, or all of them if fewer."""
 
     held = sorted(
         (
@@ -371,12 +477,24 @@ _SPECS: tuple[_Spec, ...] = (
         ),
     ),
     _Spec(
-        key="beta",
+        key="sortino_ratio",
         unit=RATIO,
-        measure=_beta,
+        measure=_sortino_ratio,
         method=(
-            "Weighted sum of the supplied asset betas, with the cash leg "
-            "carrying zero beta."
+            "(Expected return - the configured minimum acceptable return) / "
+            "downside deviation, where downside deviation is the annualised "
+            "root-mean-square of the periods that fell short of the acceptable "
+            "return, over the aligned supplied series at the book's weights."
+        ),
+    ),
+    _Spec(
+        key="max_drawdown_estimate",
+        unit=DECIMAL,
+        measure=_max_drawdown,
+        method=(
+            "Largest peak-to-trough decline of the fixed-weight equity curve "
+            "compounded from the aligned supplied simple-return series, "
+            "reported as a positive loss magnitude."
         ),
     ),
     _Spec(
@@ -386,6 +504,15 @@ _SPECS: tuple[_Spec, ...] = (
         method=(
             "Square root of active' * covariance * active, where the active "
             "weights are the book's asset weights minus the benchmark weights."
+        ),
+    ),
+    _Spec(
+        key="beta",
+        unit=RATIO,
+        measure=_beta,
+        method=(
+            "Weighted sum of the supplied asset betas, with the cash leg "
+            "carrying zero beta."
         ),
     ),
     _Spec(
