@@ -19,7 +19,9 @@ Weights      half-even        A tie is a true tie, so the rule must not push
                               identity is verified with a tolerance, so the
                               direction of a tie cannot change compliance.
 Metrics      half-even        Derived statistics keep the statistician's
-                              convention (implemented outside this module).
+                              convention; ``round_measured`` below, so a
+                              decision made on a number and the number
+                              published for it cannot round differently.
 ===========  ===============  =============================================
 
 Rounding is explicit here rather than implicit at output, so callers cannot
@@ -73,3 +75,21 @@ def round_weight(weight: Decimal, decimals: int) -> Decimal:
     """
 
     return _quantize(weight, decimals, "weight", ROUND_HALF_EVEN)
+
+
+def round_measured(value: float, decimals: int) -> float:
+    """Round a computed statistic half-even to ``decimals`` places.
+
+    A statistic such as a volatility or a liquidity ratio arrives as a binary
+    float, so it goes through its shortest decimal form first: a 0.062 that
+    evaluates to 0.062000000000000006 is the same number, and quantising the
+    raw float would turn representation noise into a published digit.
+
+    This is the only place that rule is written down. A caller that decides
+    something *about* a published number - a threshold test against a
+    liquidity ratio, say - calls this first and tests the value it will
+    actually publish, so the digit a reader sees and the verdict beside it
+    cannot disagree.
+    """
+
+    return float(_quantize(to_decimal(value), decimals, "metric", ROUND_HALF_EVEN))

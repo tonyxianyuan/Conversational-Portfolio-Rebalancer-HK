@@ -326,8 +326,14 @@
           "type": "string",
           "enum": ["NORMAL", "THIN", "UNKNOWN"]
         },
-        "average_daily_volume_20d": {"$ref": "#/$defs/nullableNumber"},
-        "trade_to_adv_ratio": {"$ref": "#/$defs/nullableNumber"},
+        "average_daily_volume_20d": {
+          "description": "The supplied 20-day average daily volume in shares, or null when none was supplied.",
+          "allOf": [{"$ref": "#/$defs/nullableNumber"}]
+        },
+        "trade_to_adv_ratio": {
+          "description": "Shares in this ticker's instruction divided by average_daily_volume_20d, as a decimal fraction of one day's volume (0.25 is a quarter of a day), never a percentage. Reported at the configured metric precision, and that same rounded value is what the flag was decided on. Null when no usable volume was supplied.",
+          "allOf": [{"$ref": "#/$defs/nullableNumber"}]
+        },
         "reason": {"type": "string", "minLength": 1}
       }
     },

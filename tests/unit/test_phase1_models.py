@@ -3,10 +3,14 @@
 import pytest
 from pydantic import ValidationError
 
+from portfolio_rebalancer.codes import ErrorCode
 from portfolio_rebalancer.models import (
     CorrelationMatrix90d,
+    Diagnostic,
     PortfolioState,
     UserObjective,
+    canonical_diagnostics,
+    distinct_diagnostics,
 )
 
 
@@ -71,3 +75,56 @@ def test_portfolio_timestamp_must_include_a_timezone() -> None:
 
     with pytest.raises(ValidationError):
         PortfolioState.model_validate_json(document)
+
+
+def _warning(code: ErrorCode, field_path: str | None) -> Diagnostic:
+    return Diagnostic(
+        code=code,
+        message=f"{code.value} at {field_path}",
+        field_path=field_path,
+    )
+
+
+def test_dedupe_keeps_the_order_the_producers_ran_in() -> None:
+    # One producer emitting a sequence expects the reader to see that sequence,
+    # so dedupe alone must not reorder anything.
+    items = (
+        _warning(ErrorCode.MISSING_BENCHMARK, "benchmark"),
+        _warning(ErrorCode.MISSING_FACTOR_EXPOSURE, "market_data.assets"),
+        _warning(ErrorCode.MISSING_BENCHMARK, "benchmark"),
+    )
+
+    assert distinct_diagnostics(items) == (items[0], items[1])
+
+
+def test_canonical_order_does_not_depend_on_which_stage_ran_first() -> None:
+    # Metrics, gains and normalization are independent producers. Two runs that
+    # found the same conditions must not list them differently, or two responses
+    # that agree on every fact would not compare equal.
+    first = (
+        _warning(ErrorCode.MISSING_RETURN_SERIES, "market_data.return_series"),
+        _warning(ErrorCode.MISSING_COST_LOT, "portfolio_state.positions[2]"),
+        _warning(ErrorCode.MISSING_FACTOR_EXPOSURE, "market_data.assets"),
+    )
+    second = (first[2], first[0], first[1], first[0])
+
+    assert canonical_diagnostics(first) == canonical_diagnostics(second)
+
+
+def test_canonical_order_runs_by_code_then_field_path() -> None:
+    items = (
+        _warning(ErrorCode.MISSING_RETURN_SERIES, "market_data.return_series"),
+        _warning(ErrorCode.MISSING_COST_LOT, "portfolio_state.positions[2]"),
+        _warning(ErrorCode.MISSING_COST_LOT, "portfolio_state.positions[0]"),
+        _warning(ErrorCode.MISSING_COST_LOT, None),
+    )
+
+    ordered = [
+        (item.code.value, item.field_path) for item in canonical_diagnostics(items)
+    ]
+    assert ordered == [
+        ("MISSING_COST_LOT", None),
+        ("MISSING_COST_LOT", "portfolio_state.positions[0]"),
+        ("MISSING_COST_LOT", "portfolio_state.positions[2]"),
+        ("MISSING_RETURN_SERIES", "market_data.return_series"),
+    ]

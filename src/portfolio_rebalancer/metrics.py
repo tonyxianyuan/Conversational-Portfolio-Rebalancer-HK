@@ -228,20 +228,26 @@ def _aligned_series(
     )
 
 
-def _held(book: Book, tolerance: float) -> list[tuple[int, float]]:
-    """Return ``(index, weight)`` for every asset whose weight is material."""
+def _held(book: Book) -> list[tuple[int, float]]:
+    """Return ``(index, weight)`` for every asset the book actually holds.
+
+    There is no materiality filter. Dropping a small holding would let a metric
+    report itself complete while a real position's data was missing, and the
+    weights here are shares times price over NAV, so a position of one share is
+    held at a weight far above any tolerance worth choosing.
+    """
 
     return [
         (index, weight)
         for index, weight in enumerate(book.asset_weights)
-        if abs(weight) > tolerance
+        if weight > 0.0
     ]
 
 
 def _expected_return(book: Book, inputs: MetricInputs) -> Measurement:
     """Weighted sum of the supplied annual expected returns; cash earns nothing."""
 
-    held = _held(book, inputs.tolerance)
+    held = _held(book)
     if any(inputs.expected_returns[index] is None for index, _ in held):
         return _unavailable(
             ErrorCode.MISSING_EXPECTED_RETURN,
@@ -257,6 +263,43 @@ def _expected_return(book: Book, inputs: MetricInputs) -> Measurement:
     return Measurement(total)
 
 
+_NEGATIVE_VARIANCE_TOLERANCE = 1e-12
+"""Variance below this is float round-off from a PSD matrix, not a defect.
+
+Variances here are of order 0.01 to 0.25, so an absolute bound separates the
+two cases without a relative scale to get wrong.
+"""
+
+
+def _standard_deviation(
+    variance: float,
+    *,
+    what: str,
+    field_path: str,
+) -> Measurement:
+    """Turn a variance into a deviation, or say why there is not one.
+
+    A materially negative variance means the supplied correlations contradict
+    the book — every PSD matrix gives a nonnegative quadratic form — so the
+    honest answer is that the risk figure is unavailable, not that risk is zero.
+    """
+
+    if not math.isfinite(variance):
+        return _unavailable(
+            ErrorCode.METRIC_NOT_FINITE,
+            f"{what} is not a finite number, so it cannot be reported",
+            field_path,
+        )
+    if variance < -_NEGATIVE_VARIANCE_TOLERANCE:
+        return _unavailable(
+            ErrorCode.MATRIX_NOT_PSD,
+            "market_data.correlation_matrix_90d: the supplied correlations give "
+            f"a negative {what} for this book, so it is unavailable",
+            field_path,
+        )
+    return Measurement(0.0 if variance <= 0.0 else math.sqrt(variance))
+
+
 def _volatility(book: Book, inputs: MetricInputs) -> Measurement:
     """``sqrt(w' * covariance * w)``, already annual by construction."""
 
@@ -268,17 +311,11 @@ def _volatility(book: Book, inputs: MetricInputs) -> Measurement:
             "assets",
         )
     weights = np.asarray(book.asset_weights, dtype=np.float64)
-    variance = float(weights @ inputs.covariance @ weights)
-    if not math.isfinite(variance):
-        return _unavailable(
-            ErrorCode.METRIC_NOT_FINITE,
-            "the weighted variance is not a finite number, so the portfolio "
-            "volatility cannot be reported",
-            "assets",
-        )
-    # A covariance that passed the PSD gate can still leave a negative variance
-    # of the order of float round-off; that is zero risk, not a missing number.
-    return Measurement(0.0 if variance <= 0.0 else math.sqrt(variance))
+    return _standard_deviation(
+        float(weights @ inputs.covariance @ weights),
+        what="weighted variance",
+        field_path="assets",
+    )
 
 
 def _sharpe_ratio(book: Book, inputs: MetricInputs) -> Measurement:
@@ -308,7 +345,7 @@ def _beta(book: Book, inputs: MetricInputs) -> Measurement:
     return Measurement(
         sum(
             weight * inputs.betas[index]
-            for index, weight in _held(book, inputs.tolerance)
+            for index, weight in _held(book)
         )
     )
 
@@ -332,15 +369,11 @@ def _tracking_error(book: Book, inputs: MetricInputs) -> Measurement:
     active = np.asarray(book.asset_weights, dtype=np.float64) - np.asarray(
         inputs.benchmark, dtype=np.float64
     )
-    variance = float(active @ inputs.covariance @ active)
-    if not math.isfinite(variance):
-        return _unavailable(
-            ErrorCode.METRIC_NOT_FINITE,
-            "the active variance is not a finite number, so tracking error "
-            "cannot be reported",
-            "benchmark",
-        )
-    return Measurement(0.0 if variance <= 0.0 else math.sqrt(variance))
+    return _standard_deviation(
+        float(active @ inputs.covariance @ active),
+        what="active variance",
+        field_path="benchmark",
+    )
 
 
 _RETURN_SERIES_ABSENT = (
@@ -359,7 +392,7 @@ def _period_returns(book: Book, inputs: MetricInputs) -> tuple[float, ...] | Non
 
     if inputs.series is None:
         return None
-    held = _held(book, inputs.tolerance)
+    held = _held(book)
     aligned: list[float] = []
     for row in inputs.series:
         total = 0.0
@@ -420,6 +453,13 @@ def _max_drawdown(book: Book, inputs: MetricInputs) -> Measurement:
     equity, peak, worst = 1.0, 1.0, 0.0
     for period in periods:
         equity *= 1.0 + period
+        if not math.isfinite(equity):
+            return _unavailable(
+                ErrorCode.METRIC_NOT_FINITE,
+                "the compounded equity curve is not a finite number, so the "
+                "drawdown estimate cannot be reported",
+                "return_series",
+            )
         peak = max(peak, equity)
         worst = max(worst, (peak - equity) / peak)
     return Measurement(worst)
@@ -632,6 +672,20 @@ class Analysis:
     diagnostics: tuple[Diagnostic, ...]
 
 
+def _is_exposed(
+    pre_weight: float,
+    post_weight: float,
+    benchmark_weight: float | None,
+) -> bool:
+    """True when at least one of the three views holds this sector."""
+
+    return (
+        pre_weight != 0.0
+        or post_weight != 0.0
+        or (benchmark_weight not in (None, 0.0))
+    )
+
+
 def _by_sector(book: Book, sectors: Sequence[str]) -> dict[str, float]:
     totals: dict[str, float] = {}
     for sector, weight in zip(sectors, book.asset_weights, strict=True):
@@ -646,9 +700,10 @@ def sector_exposures(
 ) -> SectorReport:
     """Weight per sector for both books, with the benchmark where supplied.
 
-    The union is the book's own sectors: normalization takes each asset's sector
-    as the single source, so the benchmark cannot name a sector the universe
-    does not carry (``Agent.md`` §5).
+    The union is the sectors either book holds plus the sectors the benchmark
+    holds: normalization takes each asset's sector as the single source, so the
+    benchmark cannot name a sector the universe does not carry (``Agent.md`` §5),
+    and a sector nobody holds is not a comparison worth publishing.
     """
 
     if pre.tickers != inputs.tickers or post.tickers != inputs.tickers:
@@ -676,6 +731,11 @@ def sector_exposures(
         pre_weight = before.get(sector, 0.0)
         post_weight = after.get(sector, 0.0)
         benchmark_weight = None if benchmark is None else benchmark.get(sector, 0.0)
+        if not _is_exposed(pre_weight, post_weight, benchmark_weight):
+            # A universe sector that neither book nor the benchmark holds is not
+            # part of the union §4.3 asks for; a row of three zeros would claim
+            # a comparison nobody made.
+            continue
         rows.append(
             SectorRow(
                 sector=sector,
@@ -708,22 +768,25 @@ def sector_exposures(
 def _factor_value(
     book: Book,
     scores: tuple[float | None, ...],
-    tolerance: float,
     name: str,
 ) -> tuple[float | None, float, Diagnostic | None]:
-    """One factor's exposure, its coverage, and why it is null if it is."""
+    """One factor's exposure, its coverage, and why it is null if it is.
 
-    covered = sum(
-        weight
-        for weight, score in zip(book.asset_weights, scores, strict=True)
-        if score is not None
-    )
-    incomplete = any(
+    The value is the weight-weighted sum over the book, with cash contributing
+    zero — the same quantity a `MIN_FACTOR_EXPOSURE` or `MAX_FACTOR_EXPOSURE`
+    limit is evaluated against, because a published exposure that disagreed with
+    the compliance check would have the response contradict itself. Dividing by
+    the covered weight would make the two differ by the cash share.
+    """
+
+    pairs = zip(book.asset_weights, scores, strict=True)
+    covered = sum(weight for weight, score in pairs if score is not None)
+    held_without_score = any(
         score is None
         for weight, score in zip(book.asset_weights, scores, strict=True)
-        if abs(weight) > tolerance
+        if weight > 0.0
     )
-    if incomplete:
+    if held_without_score:
         return (
             None,
             covered,
@@ -736,27 +799,12 @@ def _factor_value(
                 field_path="assets",
             ),
         )
-    if covered <= tolerance:
-        # No asset carries both a score and a weight: the average has no
-        # denominator, which is unavailable rather than zero.
-        return (
-            None,
-            0.0,
-            Diagnostic(
-                code=ErrorCode.ZERO_DENOMINATOR,
-                message=(
-                    "no held asset carries a weight and a factor score, so the "
-                    f"{name} exposure has no denominator"
-                ),
-                field_path="assets",
-            ),
-        )
     total = sum(
         weight * score
         for weight, score in zip(book.asset_weights, scores, strict=True)
         if score is not None
     )
-    return total / covered, covered, None
+    return total, covered, None
 
 
 def factor_exposures(
@@ -768,9 +816,10 @@ def factor_exposures(
 
     Coverage is the weight that carries a score, so a partially scored book
     reports how much of it is covered but never a number pretending to describe
-    the whole. The average divides by the covered weight, which keeps a
-    cash-diluted book honest: it averages the invested leg rather than
-    renormalising it back to a fully invested one.
+    the whole. The value itself is the summed weight-times-score over the book,
+    with cash contributing zero: it is the weight of the book exposed to the
+    factor, which is the quantity a factor limit constrains, so the published
+    figure and the compliance verdict cannot disagree about a cash-diluted book.
     """
 
     rows: dict[str, FactorRow] = {}
@@ -779,12 +828,8 @@ def factor_exposures(
         scores = inputs.factor_scores.get(name)
         if scores is None:
             scores = tuple(None for _ in inputs.tickers)
-        before, coverage_pre, pre_reason = _factor_value(
-            pre, scores, inputs.tolerance, name
-        )
-        after, coverage_post, post_reason = _factor_value(
-            post, scores, inputs.tolerance, name
-        )
+        before, coverage_pre, pre_reason = _factor_value(pre, scores, name)
+        after, coverage_post, post_reason = _factor_value(post, scores, name)
         found = [item for item in (pre_reason, post_reason) if item is not None]
         reasons.extend(found)
         rows[name] = FactorRow(
@@ -794,8 +839,10 @@ def factor_exposures(
             coverage_pre=coverage_pre,
             coverage_post=coverage_post,
             method=_method(
-                "Weighted average of the supplied scores over the covered asset "
-                "weights, reported only when coverage includes every held asset.",
+                "Weight of the book exposed to the factor: each held asset's "
+                "weight times its supplied score, with cash contributing zero "
+                "and the figure reported only when every held asset carries a "
+                "score.",
                 found,
             ),
         )

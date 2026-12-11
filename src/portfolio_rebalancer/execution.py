@@ -6,14 +6,12 @@ Decisions this module owns, fixed here so later stages do not re-litigate them:
 Question                        Rule
 ==============================  =============================================
 Sequencing                      every SELL precedes every BUY, each block in
-                                ticker order. With the sells settled first the
-                                running cash balance never falls below the final
-                                one, because each partial sum of the buy
-                                notional is at most their total — so no buy can
-                                be waiting on money an earlier buy has not yet
-                                released.
+                                ticker order. The order puts sale proceeds
+                                ahead of the purchases that may depend on
+                                them.
 Liquidity                       the trade's shares over the supplied 20-day
-                                average daily volume. ``UNKNOWN`` when no
+                                average daily volume, judged at the precision
+                                the response publishes. ``UNKNOWN`` when no
                                 volume is supplied or it is zero, ``THIN`` above
                                 ``THIN_TRADE_TO_ADV``, ``NORMAL`` below it. No
                                 absent volume is read as liquid.
@@ -29,6 +27,24 @@ Human review                    always required, and the disclaimer says so.
                                 Nothing here sends an order or contacts a
                                 broker; the module only describes a sequence.
 ==============================  =============================================
+
+**What the sequencing rule does and does not claim.** Ordering the sells first
+means the whole of the sale proceeds is offered before the first purchase is
+worked, so no buy waits on a release that has not happened. That is a statement
+about order, and it is the only one made here. It is not a funding proof. A
+sell whose rounded proceeds do not cover its own levies is a net charge rather
+than a credit, and a book that begins with less cash than the plan spends can
+still run down partway through even with every sell worked first: a sale
+settles on its own schedule, not at the moment the instruction is described.
+
+The property that does hold, and the reason the order is still the useful one,
+is conditional and easy to check: given that every sell is a net credit, the
+running balance falls monotonically across the buy block, because each partial
+sum of the buy notional is at most the whole of it. So the low point of the
+sequence is the final cash balance, and a plan whose final cash is non-negative
+has no intermediate shortfall to reason about — provided the sells credit.
+Neither the credit nor the settlement timing is assumed; both are stated as
+inputs the reader can check against their own fee schedule.
 """
 
 from collections.abc import Sequence
@@ -36,6 +52,7 @@ from dataclasses import dataclass
 from decimal import Decimal
 
 from portfolio_rebalancer.discrete import RoundedPortfolio, Trade
+from portfolio_rebalancer.money import round_measured
 from portfolio_rebalancer.validation import ValidatedInputs
 
 NORMAL = "NORMAL"
@@ -86,30 +103,73 @@ class ExecutionPlan:
     execution_disclaimer: str
 
 
-def _sequence(trades: Sequence[Trade]) -> tuple[str, ...]:
-    """SELLs first, then BUYs, each block in ticker order, each entry once."""
+@dataclass(frozen=True)
+class _Instruction:
+    """One entry of the order sequence: an action on a ticker, and its shares.
 
-    sells = sorted(trade.ticker for trade in trades if trade.action == "SELL")
-    buys = sorted(trade.ticker for trade in trades if trade.action == "BUY")
-    ordered: list[str] = []
-    for ticker in sells:
-        entry = f"SELL {ticker}"
-        if entry not in ordered:
-            ordered.append(entry)
-    for ticker in buys:
-        entry = f"BUY {ticker}"
-        if entry not in ordered:
-            ordered.append(entry)
+    Shares are summed when the allocator emits two trades for the same action
+    and ticker, so an instruction is one line the caller can act on. Keeping
+    this list as the single source for the sequence, the liquidity flags and
+    the order notes is what stops the three from describing different plans.
+    """
+
+    action: str
+    ticker: str
+    share_count: int
+
+
+def _instructions(trades: Sequence[Trade]) -> tuple[_Instruction, ...]:
+    """SELLs first, then BUYs, each block in ticker order, one entry per action.
+
+    A ticker that appears twice for the same action is one instruction for the
+    summed shares: sequencing it twice would ask the reader to work the same
+    name in the same direction at two points in the day for no stated reason.
+    A ticker that is both sold and bought keeps both entries, because those are
+    two different instructions and only the ordering rule relates them.
+    """
+
+    merged: dict[tuple[str, str], int] = {}
+    for trade in trades:
+        key = (trade.action, trade.ticker)
+        merged[key] = merged.get(key, 0) + trade.share_count
+    ordered: list[_Instruction] = []
+    for action in ("SELL", "BUY"):
+        for ticker in sorted(ticker for act, ticker in merged if act == action):
+            ordered.append(
+                _Instruction(
+                    action=action,
+                    ticker=ticker,
+                    share_count=merged[(action, ticker)],
+                )
+            )
     return tuple(ordered)
 
 
+def _traded_shares(instructions: Sequence[_Instruction]) -> dict[str, int]:
+    """Total shares of each ticker crossing the book, in either direction.
+
+    Liquidity is a property of the name, not of a side: a name sold and bought
+    back on the same day puts both legs through the same order book, so the
+    flags are keyed by ticker over the summed quantity.
+    """
+
+    totals: dict[str, int] = {}
+    for instruction in instructions:
+        totals[instruction.ticker] = (
+            totals.get(instruction.ticker, 0) + instruction.share_count
+        )
+    return totals
+
+
 def _liquidity(
-    trade: Trade,
+    ticker: str,
+    share_count: int,
     average_daily_volume: float | None,
+    metric_decimals: int,
 ) -> LiquidityFlag:
     if average_daily_volume is None or average_daily_volume <= 0.0:
         return LiquidityFlag(
-            ticker=trade.ticker,
+            ticker=ticker,
             flag=UNKNOWN,
             average_daily_volume_20d=average_daily_volume,
             trade_to_adv_ratio=None,
@@ -119,10 +179,12 @@ def _liquidity(
                 "the trade is not treated as liquid."
             ),
         )
-    ratio = trade.share_count / average_daily_volume
+    # The test uses the figure the response publishes, not a more precise one,
+    # so a ratio printed as exactly the cutoff is graded as being at the cutoff.
+    ratio = round_measured(share_count / average_daily_volume, metric_decimals)
     if ratio > THIN_TRADE_TO_ADV:
         return LiquidityFlag(
-            ticker=trade.ticker,
+            ticker=ticker,
             flag=THIN,
             average_daily_volume_20d=average_daily_volume,
             trade_to_adv_ratio=ratio,
@@ -132,7 +194,7 @@ def _liquidity(
             ),
         )
     return LiquidityFlag(
-        ticker=trade.ticker,
+        ticker=ticker,
         flag=NORMAL,
         average_daily_volume_20d=average_daily_volume,
         trade_to_adv_ratio=ratio,
@@ -143,7 +205,7 @@ def _liquidity(
     )
 
 
-def _order(trade: Trade, flag: LiquidityFlag) -> OrderNote:
+def _order(instruction: _Instruction, flag: LiquidityFlag) -> OrderNote:
     if flag.flag == THIN:
         reason = (
             "A limit order is recommended because the trade is large relative "
@@ -161,7 +223,7 @@ def _order(trade: Trade, flag: LiquidityFlag) -> OrderNote:
             "static and no caller policy authorises market orders."
         )
     return OrderNote(
-        ticker=trade.ticker,
+        ticker=instruction.ticker,
         recommended_order_type=LIMIT,
         # No authorised pricing rule exists in this version, so a limit price is
         # null rather than a spread-derived guess.
@@ -180,16 +242,27 @@ def execution_plan(
         asset.ticker: asset.average_daily_volume_20d
         for asset in validated.market_data.assets
     }
-    trades = tuple(rounded.trades)
+    metric_decimals = validated.calculation_config.rounding.metric_decimals
+    instructions = _instructions(rounded.trades)
     flags = tuple(
-        _liquidity(trade, volumes.get(trade.ticker)) for trade in trades
+        _liquidity(
+            ticker,
+            share_count,
+            volumes.get(ticker),
+            metric_decimals,
+        )
+        for ticker, share_count in sorted(_traded_shares(instructions).items())
     )
     by_ticker = {flag.ticker: flag for flag in flags}
     return ExecutionPlan(
-        order_sequence=_sequence(trades),
+        order_sequence=tuple(
+            f"{instruction.action} {instruction.ticker}"
+            for instruction in instructions
+        ),
         liquidity_flags=flags,
         orders=tuple(
-            _order(trade, by_ticker[trade.ticker]) for trade in trades
+            _order(instruction, by_ticker[instruction.ticker])
+            for instruction in instructions
         ),
         human_review_required=True,
         execution_disclaimer=EXECUTION_DISCLAIMER,

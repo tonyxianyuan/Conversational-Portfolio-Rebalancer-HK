@@ -264,7 +264,7 @@ All weights and deltas are decimals. Missing benchmark data produces `null` benc
 
 ### 4.4 Factor Exposures
 
-`factor_exposures` requires `growth`, `value`, `momentum`, `quality`, `low_volatility`, and `size`. Each contains `{pre, post, delta, coverage_pre, coverage_post, method}`. Values are weighted averages of supplied asset scores, divided by the covered weight rather than by one, so a cash-diluted book averages its invested leg instead of being renormalised to a fully invested one. Coverage is the holding weight with available scores. A factor value is `null` unless coverage is complete for the relevant holdings; partial coverage is reported but never presented as a complete exposure.
+`factor_exposures` requires `growth`, `value`, `momentum`, `quality`, `low_volatility`, and `size`. Each contains `{pre, post, delta, coverage_pre, coverage_post, method}`. A value is the weight of the book exposed to the factor: the sum of each held asset's weight times its supplied score, with the cash leg contributing zero. It is deliberately not divided by the covered weight — the same summed figure is what a `MIN_FACTOR_EXPOSURE` or `MAX_FACTOR_EXPOSURE` limit is checked against, so a cash-diluted book cannot publish one number and be graded on another. Coverage is the holding weight with available scores, reported beside the value so a reader can see how much of the book the figure describes. A factor value is `null` unless coverage is complete for the relevant holdings; partial coverage is reported but never presented as a complete exposure.
 
 ### 4.5 Realized Gain/Loss Summary
 
@@ -295,15 +295,17 @@ A check that fails after rounding is not immediately a verdict. One bounded repa
 
 `execution_notes` contains:
 
-- `order_sequence`: stable sequence of trade references with funding dependencies. Each entry is the string `"<ACTION> <TICKER>"` (for example `"SELL AAA"`), at most 500 entries, with no repeats.
-- `liquidity_flags`: `{ticker, flag, average_daily_volume_20d, trade_to_adv_ratio, reason}`; flag is `NORMAL`, `THIN`, or `UNKNOWN`.
-- `orders`: `{ticker, recommended_order_type, limit_price_hkd, reason}` for every trade.
+- `order_sequence`: stable sequence of trade references with funding dependencies. Each entry is the string `"<ACTION> <TICKER>"` (for example `"SELL AAA"`), at most 500 entries, with no repeats. One entry per distinct action-and-ticker: two trades in the same name and direction are one instruction for the summed shares.
+- `liquidity_flags`: `{ticker, flag, average_daily_volume_20d, trade_to_adv_ratio, reason}`; flag is `NORMAL`, `THIN`, or `UNKNOWN`. One entry per traded ticker, in ticker order, covering both sides when a name is sold and bought: liquidity is a property of the name, not of a direction, because both legs go through the same book.
+- `orders`: `{ticker, recommended_order_type, limit_price_hkd, reason}`, one per entry of `order_sequence` and in the same order.
 - `human_review_required`: always `true`.
 - `execution_disclaimer`: states that these are recommendations only and no order was sent.
 
 Use SELLs before dependent BUYs when proceeds fund purchases. Use `LIMIT` when prices are static, liquidity is thin/unknown, or market-order policy is absent. `MARKET` is permissible only under an explicit caller policy and sufficient liquidity evidence. A limit price is `null` unless an authorized pricing rule supplies it.
 
-This version implements the narrowest reading of that rule, because neither policy exists in `calculation_config`: every recommendation is `LIMIT`, every `limit_price_hkd` is `null`, and the reason states which of the three conditions applies. The liquidity cutoff is disclosed rather than implied — a trade whose `share_count` exceeds 10% of the supplied `average_daily_volume_20d` is `THIN`, one within the cutoff is `NORMAL`, and one with no usable volume (absent or zero) is `UNKNOWN`; absent volume is never read as liquid.
+The sequence states an order, not a funding proof. It puts the whole of the sale proceeds ahead of the purchases that may depend on them, and it claims nothing further: a sell whose rounded proceeds do not cover its own levies is a charge rather than a credit, and a sale settles on its own schedule, so a book that begins with less cash than the plan spends can still run down partway through even with every sell worked first. What does follow is conditional — given that every sell credits, the running balance falls monotonically across the buy block, so the low point of the sequence is the final cash balance, and a plan with nonnegative final cash has no intermediate shortfall. Neither the credit nor the settlement timing is assumed; both are for the reader to check against their own fee schedule.
+
+This version implements the narrowest reading of that rule, because neither policy exists in `calculation_config`: every recommendation is `LIMIT`, every `limit_price_hkd` is `null`, and the reason states which of the three conditions applies. The liquidity cutoff is disclosed rather than implied — a trade whose shares exceed 10% of the supplied `average_daily_volume_20d` is `THIN`, one within the cutoff is `NORMAL`, and one with no usable volume (absent or zero) is `UNKNOWN`; absent volume is never read as liquid. `trade_to_adv_ratio` is that comparison as a decimal fraction of one day's volume — `0.25` is a quarter of a day, never a percentage — reported at the configured metric precision. The flag is decided on the published figure, not on a more precise one, so a ratio that prints as exactly `0.10` reads `NORMAL` instead of contradicting its own flag.
 
 ### 4.8 Relaxation Proposal
 

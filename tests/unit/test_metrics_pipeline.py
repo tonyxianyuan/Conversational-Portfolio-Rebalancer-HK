@@ -177,3 +177,51 @@ def test_partial_factor_coverage_publishes_a_null_exposure(tmp_path: Path) -> No
     assert growth["delta"] is None
     codes = [warning["code"] for warning in response["warnings"]]
     assert "MISSING_FACTOR_EXPOSURE" in codes
+
+
+def test_the_published_exposure_is_the_value_the_constraint_checked(
+    tmp_path: Path,
+) -> None:
+    """One number per factor, or the response contradicts itself.
+
+    A ``MAX_FACTOR_EXPOSURE`` limit and the published exposure must be the same
+    measurement. When they were not, a book whose growth exposure was 0.253867
+    passed a 0.25 limit while the exposure block printed 0.273684 - the caller
+    had no way to tell which figure the limit had been applied to. The fixture
+    holds cash, which is what used to separate the two bases: the constraint
+    summed the weights, the block rescaled by the covered weight.
+    """
+
+    documents = _documents()
+    objective = documents["user_objective.json"]
+    objective["text"] = (
+        "Maximize the Sharpe ratio while keeping Technology at or below 45% of "
+        "the portfolio, AAA at or below 50%, and growth factor exposure at "
+        "most 0.25."
+    )
+    objective["structured_constraints"].append(
+        {
+            "id": "C3",
+            "type": "MAX_FACTOR_EXPOSURE",
+            "target": "growth",
+            "value": 0.25,
+            "unit": "DECIMAL",
+            "hard": True,
+            "source_text": "growth factor exposure at most 0.25",
+        }
+    )
+
+    response = _run(documents, tmp_path)
+
+    assert response["status"] == "OK"
+    check = {
+        item["constraint_id"]: item
+        for item in response["constraint_compliance_check"]["checks"]
+    }["C3"]
+    growth = response["factor_exposures"]["growth"]
+    assert check["post_trade_value"] == growth["post"]
+    # The book holds cash, so the covered weight is below one: this is the case
+    # where a rescaled exposure and a summed one disagree.
+    assert growth["coverage_post"] < 1.0
+    # And the verdict is read off that same number.
+    assert check["result"] == ("PASS" if growth["post"] <= 0.25 else "FAIL")

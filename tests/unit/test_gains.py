@@ -234,3 +234,106 @@ def test_the_cap_and_the_summary_agree_on_the_realized_total() -> None:
     # CCC: 1000 bought at 95, sold at 80, so the disposal realizes a loss.
     assert summary.total_realized_gain_loss_hkd == Decimal("-15000.0")
     assert pytest.approx(float(summary.total_realized_gain_loss_hkd)) == -15000.0
+
+
+# --- Boundary reconciliation, without which the relief would invent basis ---
+
+
+def test_lots_that_describe_more_shares_than_the_position_are_rejected() -> None:
+    documents = _documents()
+    documents["portfolio_state.json"]["positions"][2]["cost_lots"].append(
+        {
+            "lot_id": "STALE-2025",
+            "acquisition_date": "2025-01-01",
+            "quantity": 400,
+            "unit_cost_hkd": 999.0,
+        }
+    )
+
+    result = validate_inputs(
+        portfolio_state=documents["portfolio_state.json"],
+        market_data=documents["market_data.json"],
+        user_objective=documents["user_objective.json"],
+        calculation_config=documents["calculation_config.json"],
+    )
+
+    assert isinstance(result, InputError)
+    assert [(error.code, error.field_path) for error in result.errors] == [
+        ("COST_LOT_QUANTITY_MISMATCH", "positions[2].cost_lots")
+    ]
+    # The rejected document would have relieved the 400-share lot first and
+    # published a 376,600 loss instead of 15,000: a wrong number, not a gap.
+    assert "1400" in result.errors[0].message
+
+
+def test_a_lot_acquired_after_the_as_of_date_is_rejected() -> None:
+    documents = _documents()
+    documents["portfolio_state.json"]["positions"][0]["cost_lots"][0][
+        "acquisition_date"
+    ] = "2027-06-01"
+
+    result = validate_inputs(
+        portfolio_state=documents["portfolio_state.json"],
+        market_data=documents["market_data.json"],
+        user_objective=documents["user_objective.json"],
+        calculation_config=documents["calculation_config.json"],
+    )
+
+    assert isinstance(result, InputError)
+    assert [(error.code, error.field_path) for error in result.errors] == [
+        (
+            "COST_LOT_ACQUISITION_DATE",
+            "positions[0].cost_lots[0].acquisition_date",
+        )
+    ]
+
+
+def test_fewer_lots_than_shares_stays_a_partial_summary() -> None:
+    """Under-supply is missing data, and the contract keeps it that way."""
+
+    documents = _documents()
+    documents["portfolio_state.json"]["positions"][0]["cost_lots"] = [
+        {
+            "lot_id": "AAA-2025-001",
+            "acquisition_date": "2025-06-16",
+            "quantity": 40,
+            "unit_cost_hkd": 120.0,
+        }
+    ]
+
+    summary = realized_gain_loss(
+        _validated(documents),
+        _rounded((_trade("AAA", 100, 150.0),)),
+    )
+
+    assert summary.status == PARTIAL
+    assert summary.total_realized_gain_loss_hkd is None
+
+
+def test_an_incomplete_summary_warns_at_the_top_level_too(tmp_path: Path) -> None:
+    documents = _documents()
+    for position in documents["portfolio_state.json"]["positions"]:
+        if position["ticker"] == "CCC":
+            position.pop("cost_lots")
+
+    paths = []
+    for name in INPUT_FILENAMES:
+        path = tmp_path / name
+        path.write_text(json.dumps(documents[name]), encoding="utf-8")
+        paths.append(path)
+    response = json.loads(
+        run_from_files(*paths, now=datetime(2026, 11, 27, 21, 0, tzinfo=UTC))
+    )
+
+    assert response["status"] == "OK"
+    summary = response["realized_gain_loss_summary"]
+    assert summary["status"] == "NOT_AVAILABLE"
+    assert summary["total_realized_gain_loss_hkd"] is None
+    assert [warning["code"] for warning in summary["warnings"]] == [
+        "MISSING_COST_LOT"
+    ]
+    # A caller that scans only the top-level array still learns the summary is
+    # incomplete, because the same condition is raised there as well.
+    assert "MISSING_COST_LOT" in [
+        warning["code"] for warning in response["warnings"]
+    ]

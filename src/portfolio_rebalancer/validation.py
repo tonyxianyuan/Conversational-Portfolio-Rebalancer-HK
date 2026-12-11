@@ -17,11 +17,11 @@ from portfolio_rebalancer.codes import ErrorCode
 from portfolio_rebalancer.constraint_rules import CONSTRAINT_RULES, ConstraintShapeError
 from portfolio_rebalancer.models import (
     BoundaryModel,
+    BoundaryPolicyError,
     CalculationConfig,
     Diagnostic,
     MarketData,
     PortfolioState,
-    TickerPolicyError,
     UserObjective,
 )
 
@@ -198,7 +198,7 @@ def _pydantic_diagnostic(error: dict[str, object], document_name: str) -> Diagno
     # to keep the path precise to structured_constraints[i].<field>.
     context = error.get("ctx")
     cause = context.get("error") if isinstance(context, dict) else None
-    if isinstance(cause, TickerPolicyError):
+    if isinstance(cause, BoundaryPolicyError):
         return Diagnostic(
             code=cause.code,
             message=f"{document_name}: {cause.detail}",

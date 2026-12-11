@@ -264,6 +264,35 @@ def test_sector_rows_are_ordered_by_name() -> None:
     assert [row.sector for row in report.rows] == ["Financials", "Technology"]
 
 
+def test_a_sector_nobody_holds_is_not_published() -> None:
+    # CCC is the only Financials name and neither book holds it, so a row would
+    # have to read 0, 0, 0 - three zeros that say nothing and invite the reader
+    # to think a sector was considered and rejected.
+    report = sector_exposures(
+        _three_book((0.5, 0.5, 0.0)),
+        _three_book((0.4, 0.6, 0.0)),
+        _three_inputs(benchmark=None),
+    )
+
+    assert [row.sector for row in report.rows] == ["Technology"]
+
+
+def test_a_sector_only_the_benchmark_holds_is_still_published() -> None:
+    # The benchmark is a view that has to be shown, so a sector the book has
+    # left entirely still appears, with its benchmark weight beside a zero.
+    report = sector_exposures(
+        _three_book((0.5, 0.5, 0.0)),
+        _three_book((0.4, 0.6, 0.0)),
+        _three_inputs(),
+    )
+
+    rows = {row.sector: row for row in report.rows}
+    assert set(rows) == {"Financials", "Technology"}
+    assert rows["Financials"].pre == 0.0
+    assert rows["Financials"].post == 0.0
+    assert rows["Financials"].benchmark == pytest.approx(0.25)
+
+
 def test_without_a_benchmark_the_sector_comparison_is_null_not_zero() -> None:
     report = sector_exposures(
         _three_book((0.4, 0.3, 0.3)),
@@ -310,7 +339,7 @@ def test_concentration_covers_the_invested_weight_when_there_are_few_holdings() 
     assert report.value("concentration_risk").pre == pytest.approx(0.8)
 
 
-def test_factor_exposure_is_the_covered_weighted_average() -> None:
+def test_factor_exposure_is_the_weight_that_carries_the_factor() -> None:
     report = factor_exposures(
         _three_book((0.4, 0.3, 0.3)),
         _three_book((0.2, 0.3, 0.5)),
@@ -329,6 +358,44 @@ def test_factor_exposure_is_the_covered_weighted_average() -> None:
         ErrorCode.MISSING_FACTOR_EXPOSURE
     }
     assert len(report.diagnostics) == 5
+
+
+def test_a_factor_exposure_counts_cash_as_zero_and_is_not_rescaled() -> None:
+    # The published figure is the weight of the book carrying the factor, which
+    # is what a MIN/MAX_FACTOR_EXPOSURE constraint limits. Dividing by the
+    # covered weight instead would report 0.26 for the same book while the
+    # constraint checked 0.208, so one response would both pass and breach a
+    # limit at 0.25 depending on which number a reader believed.
+    report = factor_exposures(
+        _three_book((0.32, 0.24, 0.24), cash=0.2),
+        _three_book((0.32, 0.24, 0.24), cash=0.2),
+        _three_inputs(),
+    )
+
+    growth = report.row("growth")
+    assert growth.pre == pytest.approx(0.32 * 0.8 + 0.24 * 0.2 + 0.24 * -0.4)
+    assert growth.pre == pytest.approx(0.208)
+    # Coverage is still reported, so a reader can see that cash was included at
+    # zero rather than silently dropped.
+    assert growth.coverage_pre == pytest.approx(0.8)
+    assert growth.coverage_pre + 0.2 == pytest.approx(1.0)
+
+
+def test_a_tiny_holding_without_a_score_still_makes_the_factor_unavailable() -> None:
+    # 0.01% of the book is a real holding. Thresholding on the invested weight
+    # would drop it and publish a figure that ignores part of the portfolio,
+    # which is the failure mode a missing-input warning is meant to prevent.
+    report = factor_exposures(
+        _three_book((0.9999, 0.0001, 0.0)),
+        _three_book((0.9999, 0.0001, 0.0)),
+        _three_inputs(growth=(0.8, None, -0.4)),
+    )
+
+    growth = report.row("growth")
+    assert growth.pre is None
+    assert growth.post is None
+    assert growth.coverage_pre == pytest.approx(0.9999)
+    assert any("growth" in item.message for item in report.diagnostics)
 
 
 def test_partial_factor_coverage_reports_the_coverage_but_no_value() -> None:
@@ -472,3 +539,38 @@ def test_an_absent_series_leaves_both_series_metrics_null() -> None:
     assert [code.code for code in report.diagnostics] == [
         ErrorCode.MISSING_RETURN_SERIES
     ]
+
+
+# --- Inputs the arithmetic cannot describe (P4.1d) -------------------------
+
+
+def test_a_matrix_that_gives_a_negative_variance_is_refused() -> None:
+    # det = 0.04*0.01 - 0.04*0.04 < 0, so the supplied correlations contradict
+    # the supplied volatilities. For a 60/40 book the quadratic form is
+    # 0.0144 - 0.0192 + 0.0016 = -0.0032, and there is no real square root of it.
+    # Publishing 0.0 would claim a riskless book.
+    covariance = np.array([[0.04, -0.04], [-0.04, 0.01]], dtype=np.float64)
+
+    report = compare(
+        _book((0.6, 0.4)),
+        _book((0.6, 0.4)),
+        _inputs(covariance=covariance),
+    )
+
+    assert report.value("volatility").pre is None
+    assert report.value("sharpe_ratio").pre is None
+    codes = {item.code for item in report.diagnostics}
+    assert ErrorCode.MATRIX_NOT_PSD in codes
+
+
+def test_an_equity_curve_that_overflows_is_reported_rather_than_compared() -> None:
+    # Two periods of a 6e307 simple return compound past the double range. An
+    # infinite equity value has no peak-to-trough decline, so the figure is
+    # withheld instead of being compared against infinity.
+    series = ((1e308, 1e308), (1e308, 1e308))
+
+    report = compare(_book((0.6, 0.4)), _book((0.6, 0.4)), _inputs(series=series))
+
+    assert report.value("max_drawdown_estimate").pre is None
+    codes = {item.code for item in report.diagnostics}
+    assert ErrorCode.METRIC_NOT_FINITE in codes

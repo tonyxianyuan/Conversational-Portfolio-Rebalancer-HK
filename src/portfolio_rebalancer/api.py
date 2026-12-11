@@ -41,7 +41,7 @@ from portfolio_rebalancer.models import (
     Diagnostic,
     ObjectiveType,
     PipelineFailure,
-    distinct_diagnostics,
+    canonical_diagnostics,
 )
 from portfolio_rebalancer.normalization import (
     ASSUMPTION_ZERO_COSTS,
@@ -478,17 +478,21 @@ def _propose(
         post_trade_book(outcome.book),
         build_inputs(normalized, result),
     )
+    gains = realized_gain_loss(result, outcome.rounded)
     return serialize_response(
         build_ok_response(
             trades=outcome.rounded.trades,
             report=outcome.report,
             data_timestamp=data_timestamp,
             assumptions=(*assumptions,),
-            warnings=distinct_diagnostics((*warnings, *analysis.diagnostics)),
+            warnings=canonical_diagnostics(
+                (*warnings, *analysis.diagnostics, *gains.warnings)
+            ),
             rounding=result.calculation_config.rounding,
             analysis=analysis,
-            gains=realized_gain_loss(result, outcome.rounded),
+            gains=gains,
             execution=execution_plan(result, outcome.rounded),
+            objective=objective.value,
             note=repaired,
         )
     )

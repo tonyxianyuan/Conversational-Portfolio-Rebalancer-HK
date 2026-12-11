@@ -165,6 +165,10 @@ def test_zero_nav_is_data_insufficient_not_input_error() -> None:
     portfolio_state["cash_hkd"] = 0.0
     for position in portfolio_state["positions"]:
         position["shares"] = 0
+        # A position with no shares cannot hold cost lots: the lots would
+        # describe more shares than the position has, which is rejected at the
+        # boundary before NAV is ever computed.
+        position.pop("cost_lots", None)
 
     validated_inputs = validated(portfolio_state)
     universe = as_universe(build_universe(validated_inputs))

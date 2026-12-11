@@ -11,8 +11,6 @@ from decimal import Decimal
 from pathlib import Path
 from typing import Any
 
-import pytest
-
 from portfolio_rebalancer.api import run_from_files
 from portfolio_rebalancer.discrete import RoundedPortfolio, Trade
 from portfolio_rebalancer.execution import (
@@ -140,7 +138,7 @@ def test_a_trade_above_the_disclosed_share_of_volume_is_thin() -> None:
 
     flag = plan.liquidity_flags[0]
     assert flag.flag == THIN
-    assert flag.trade_to_adv_ratio == pytest.approx(300_000 / 900_000)
+    assert flag.trade_to_adv_ratio == 0.333333
     assert "large relative" in plan.orders[0].reason
 
 
@@ -149,7 +147,74 @@ def test_a_trade_below_the_cutoff_is_normal() -> None:
 
     flag = plan.liquidity_flags[0]
     assert flag.flag == NORMAL
-    assert flag.trade_to_adv_ratio == pytest.approx(1000 / 900_000)
+    # The ratio is carried at the precision the response publishes, so a reader
+    # can reproduce the verdict from the number beside it.
+    assert flag.trade_to_adv_ratio == 0.001111
+
+
+def test_the_flag_is_decided_on_the_ratio_that_is_published() -> None:
+    # 100,000,001 shares over a billion of average daily volume is 0.100000001
+    # of a day: above the cutoff in exact arithmetic, exactly 0.1 once the
+    # published precision is applied. Grading the exact figure would print
+    # 0.1 beside a THIN flag, which reads as a contradiction.
+    documents = _documents()
+    for asset in documents["market_data.json"]["assets"]:
+        if asset["ticker"] == "CCC":
+            asset["average_daily_volume_20d"] = 1_000_000_000
+
+    plan = _plan((_trade("CCC", 100_000_001, 80.0, "SELL"),), documents)
+
+    flag = plan.liquidity_flags[0]
+    assert flag.trade_to_adv_ratio == 0.1
+    assert flag.flag == NORMAL
+
+
+def test_two_trades_in_one_name_are_one_instruction() -> None:
+    # The allocator can emit the same action twice for a name. Sequencing it
+    # twice would ask for two separate visits to the same order book for no
+    # stated reason, so the instruction is one line for the summed shares.
+    plan = _plan(
+        (
+            _trade("AAA", 200, 150.0, "SELL"),
+            _trade("AAA", 300, 150.0, "SELL"),
+        )
+    )
+
+    assert plan.order_sequence == ("SELL AAA",)
+    assert len(plan.orders) == len(plan.order_sequence)
+    # 500 shares against 2,500,000 of average daily volume, not 200 or 300.
+    assert plan.liquidity_flags[0].trade_to_adv_ratio == 0.0002
+
+
+def test_a_name_bought_and_sold_is_one_instruction_per_side() -> None:
+    # Two sides of one name are two instructions, so both appear in the
+    # sequence, but they share one volume: both legs go through the same order
+    # book, so the liquidity flag covers the shares crossing it either way.
+    plan = _plan(
+        (
+            _trade("AAA", 200, 150.0, "SELL"),
+            _trade("AAA", 500, 150.0, "BUY"),
+        )
+    )
+
+    assert plan.order_sequence == ("SELL AAA", "BUY AAA")
+    assert [order.ticker for order in plan.orders] == ["AAA", "AAA"]
+    assert len(plan.liquidity_flags) == 1
+    assert plan.liquidity_flags[0].trade_to_adv_ratio == 0.00028
+
+
+def test_the_sequence_and_the_orders_describe_the_same_instructions() -> None:
+    plan = _plan(
+        (
+            _trade("BBB", 100, 200.0, "BUY"),
+            _trade("CCC", 1000, 80.0, "SELL"),
+            _trade("AAA", 500, 150.0, "BUY"),
+        )
+    )
+
+    tickers = [entry.split()[1] for entry in plan.order_sequence]
+    assert [order.ticker for order in plan.orders] == tickers
+    assert [flag.ticker for flag in plan.liquidity_flags] == sorted(tickers)
 
 
 def test_every_recommendation_is_a_limit_order_without_a_price() -> None:
@@ -186,6 +251,8 @@ def test_the_response_publishes_the_plan() -> None:
     assert notes["human_review_required"] is True
     assert {flag["flag"] for flag in notes["liquidity_flags"]} == {NORMAL}
     assert all(order["limit_price_hkd"] is None for order in notes["orders"])
-    # The ratio is published at the configured metric precision, not at the full
-    # binary-float width.
-    assert notes["liquidity_flags"][0]["trade_to_adv_ratio"] == 0.001111
+    # Flags are keyed by ticker in name order, and the ratio is published at the
+    # configured metric precision rather than at the full binary-float width.
+    by_ticker = {flag["ticker"]: flag for flag in notes["liquidity_flags"]}
+    assert by_ticker["CCC"]["trade_to_adv_ratio"] == 0.001111
+    assert by_ticker["AAA"]["trade_to_adv_ratio"] == 0.0002

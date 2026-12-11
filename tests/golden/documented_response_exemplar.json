@@ -42,19 +42,19 @@
     {"sector": "Financials", "pre": 0.054054, "post": 0.054061, "benchmark": 0.25, "pre_delta_vs_benchmark": -0.195946, "post_delta_vs_benchmark": -0.195939, "delta": 0.000007}
   ],
   "factor_exposures": {
-    "growth": {"pre": 0.34072, "post": 0.22981, "delta": -0.11089, "coverage_pre": 0.72973, "coverage_post": 0.729794, "method": "Weighted average of supplied asset factor scores over invested holdings; cash excluded."},
-    "value": {"pre": 0.1149, "post": 0.21461, "delta": 0.09971, "coverage_pre": 0.72973, "coverage_post": 0.729794, "method": "Weighted average of supplied asset factor scores over invested holdings; cash excluded."},
-    "momentum": {"pre": 0.30742, "post": 0.26295, "delta": -0.04447, "coverage_pre": 0.72973, "coverage_post": 0.729794, "method": "Weighted average of supplied asset factor scores over invested holdings; cash excluded."},
-    "quality": {"pre": 0.49636, "post": 0.52938, "delta": 0.03302, "coverage_pre": 0.72973, "coverage_post": 0.729794, "method": "Weighted average of supplied asset factor scores over invested holdings; cash excluded."},
-    "low_volatility": {"pre": 0.0482, "post": 0.13685, "delta": 0.08865, "coverage_pre": 0.72973, "coverage_post": 0.729794, "method": "Weighted average of supplied asset factor scores over invested holdings; cash excluded."},
-    "size": {"pre": 0.42964, "post": 0.39621, "delta": -0.03343, "coverage_pre": 0.72973, "coverage_post": 0.729794, "method": "Weighted average of supplied asset factor scores over invested holdings; cash excluded."}
+    "growth": {"pre": 0.34072, "post": 0.22981, "delta": -0.11089, "coverage_pre": 0.72973, "coverage_post": 0.729794, "method": "Weight of the book exposed to the factor: each held asset's weight times its supplied score, with cash contributing zero and the figure reported only when every held asset carries a score."},
+    "value": {"pre": 0.1149, "post": 0.21461, "delta": 0.09971, "coverage_pre": 0.72973, "coverage_post": 0.729794, "method": "Weight of the book exposed to the factor: each held asset's weight times its supplied score, with cash contributing zero and the figure reported only when every held asset carries a score."},
+    "momentum": {"pre": 0.30742, "post": 0.26295, "delta": -0.04447, "coverage_pre": 0.72973, "coverage_post": 0.729794, "method": "Weight of the book exposed to the factor: each held asset's weight times its supplied score, with cash contributing zero and the figure reported only when every held asset carries a score."},
+    "quality": {"pre": 0.49636, "post": 0.52938, "delta": 0.03302, "coverage_pre": 0.72973, "coverage_post": 0.729794, "method": "Weight of the book exposed to the factor: each held asset's weight times its supplied score, with cash contributing zero and the figure reported only when every held asset carries a score."},
+    "low_volatility": {"pre": 0.0482, "post": 0.13685, "delta": 0.08865, "coverage_pre": 0.72973, "coverage_post": 0.729794, "method": "Weight of the book exposed to the factor: each held asset's weight times its supplied score, with cash contributing zero and the figure reported only when every held asset carries a score."},
+    "size": {"pre": 0.42964, "post": 0.39621, "delta": -0.03343, "coverage_pre": 0.72973, "coverage_post": 0.729794, "method": "Weight of the book exposed to the factor: each held asset's weight times its supplied score, with cash contributing zero and the figure reported only when every held asset carries a score."}
   },
   "realized_gain_loss_summary": {
     "status": "CALCULATED",
     "lots": [
-      {"ticker": "AAA", "lot_id": "AAA-2025-001", "sale_shares": 100, "proceeds_hkd": 15000.0, "cost_basis_hkd": 12000.0, "realized_gain_loss_hkd": 3000.0, "holding_period_days": 530}
+      {"ticker": "AAA", "lot_id": "AAA-2025-001", "sale_shares": 60, "proceeds_hkd": 9000.0, "cost_basis_hkd": 7200.0, "realized_gain_loss_hkd": 1800.0, "holding_period_days": 529}
     ],
-    "total_realized_gain_loss_hkd": 3000.0,
+    "total_realized_gain_loss_hkd": 1800.0,
     "taxes_applicable": false,
     "assumptions": ["Hong Kong does not tax capital gains on share disposals.", "This summary is informational and is not tax advice."],
     "warnings": []

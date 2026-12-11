@@ -45,14 +45,23 @@ CorrelationRow = Annotated[
 ]
 
 
-class TickerPolicyError(ValueError):
-    """A duplicate or unknown ticker, carrying its stable code and document path."""
+class BoundaryPolicyError(ValueError):
+    """A cross-field rule the document breaks, with its stable code and path.
+
+    Pydantic reports a model-level rule without saying which field it rejected,
+    so the code and the document path travel with the exception and the
+    validation layer turns them into a precise diagnostic.
+    """
 
     def __init__(self, code: ErrorCode, path: str, detail: str) -> None:
         self.code = code
         self.path = path
         self.detail = detail
         super().__init__(f"{path}: {detail}")
+
+
+class TickerPolicyError(BoundaryPolicyError):
+    """A duplicate or unknown ticker, carrying its stable code and document path."""
 
 
 def _duplicate_ticker_error(
@@ -103,6 +112,32 @@ def distinct_diagnostics(items: Sequence[Diagnostic]) -> tuple[Diagnostic, ...]:
         seen.add(key)
         ordered.append(item)
     return tuple(ordered)
+
+
+def canonical_diagnostics(items: Sequence[Diagnostic]) -> tuple[Diagnostic, ...]:
+    """Dedupe, then order by code, field path, and message.
+
+    ``distinct_diagnostics`` keeps computation order, which is right when one
+    producer emits a sequence and the reader should see it in that sequence. It
+    is wrong when independent producers are concatenated: the metrics, the
+    gains summary, and the normalization stage each contribute, so the same
+    book could list its warnings differently depending on which stage happened
+    to run first, and two responses that agree on every fact would not compare
+    equal. Ordering by code and then by field path - both identifiers, not
+    prose - makes the array a function of the facts alone. The message is the
+    final tiebreaker so the order is total and never depends on insertion.
+    """
+
+    return tuple(
+        sorted(
+            distinct_diagnostics(items),
+            key=lambda item: (
+                item.code.value,
+                item.field_path or "",
+                item.message,
+            ),
+        )
+    )
 
 
 PipelineStatus = Literal[
@@ -213,6 +248,59 @@ class PortfolioState(BoundaryModel):
         )
         if error is not None:
             raise error
+        return self
+
+    @model_validator(mode="after")
+    def reject_cost_lots_that_over_claim_the_shares(self) -> "PortfolioState":
+        """Refuse lots that describe more shares than the position holds.
+
+        Fewer lots than shares is *missing* data: the gain on the uncovered
+        shares is unknown, which the summary reports as partial. More lots than
+        shares is a contradiction — two lots claim the same shares — and
+        relieving them in order would produce a cost basis for shares the
+        position never had, which is a wrong number rather than an absent one.
+        """
+
+        for index, position in enumerate(self.positions):
+            if not position.cost_lots:
+                continue
+            described = sum(lot.quantity for lot in position.cost_lots)
+            if described > position.shares:
+                raise BoundaryPolicyError(
+                    code=ErrorCode.COST_LOT_QUANTITY_MISMATCH,
+                    path=f"positions[{index}].cost_lots",
+                    detail=(
+                        f"the supplied lots describe {described} shares but the "
+                        f"position holds {position.shares}; cost lots must "
+                        "reconcile to the position before gain/loss can be "
+                        "computed"
+                    ),
+                )
+        return self
+
+    @model_validator(mode="after")
+    def reject_lots_acquired_after_the_as_of_date(self) -> "PortfolioState":
+        """Refuse a lot acquired in the future: it cannot have been held yet.
+
+        The holding period is measured to the portfolio's own as-of date, so a
+        later acquisition date would publish a negative number of days held.
+        """
+
+        as_of = self.as_of.date()
+        for index, position in enumerate(self.positions):
+            for place, lot in enumerate(position.cost_lots or ()):
+                if lot.acquisition_date > as_of:
+                    raise BoundaryPolicyError(
+                        code=ErrorCode.COST_LOT_ACQUISITION_DATE,
+                        path=(
+                            f"positions[{index}].cost_lots[{place}]"
+                            ".acquisition_date"
+                        ),
+                        detail=(
+                            f"the acquisition date {lot.acquisition_date} is "
+                            f"after the portfolio as-of date {as_of}"
+                        ),
+                    )
         return self
 
 

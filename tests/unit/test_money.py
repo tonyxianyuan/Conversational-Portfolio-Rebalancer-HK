@@ -4,7 +4,12 @@ from decimal import Decimal
 
 import pytest
 
-from portfolio_rebalancer.money import round_money, round_weight, to_decimal
+from portfolio_rebalancer.money import (
+    round_measured,
+    round_money,
+    round_weight,
+    to_decimal,
+)
 
 
 def test_binary_double_becomes_its_shortest_decimal() -> None:
@@ -60,3 +65,23 @@ def test_a_money_tie_still_rounds_away_from_zero() -> None:
 def test_negative_decimals_are_refused() -> None:
     with pytest.raises(ValueError, match="non-negative"):
         round_money(Decimal("1"), -1)
+
+
+def test_a_measured_statistic_rounds_through_its_shortest_form() -> None:
+    # The double nearest 1.0000005 sits a hair above the midpoint, so quantising
+    # the raw binary value rounds up to 1.000001. Its shortest decimal form is
+    # an exact tie, which half-even sends to the even digit: 1.0 is the number
+    # the document meant, and the noise must not become a published digit.
+    assert round_measured(1.0000005, 6) == 1.0
+
+
+def test_a_measured_statistic_rounds_half_even() -> None:
+    # A computed statistic follows the statistician's rule, not settlement's:
+    # a true tie goes to the even digit.
+    assert round_measured(0.0000005, 6) == 0.0
+    assert round_measured(0.0000015, 6) == 0.000002
+
+
+def test_a_measured_statistic_keeps_its_sign() -> None:
+    # A negative exposure or drawdown must not be pulled toward zero.
+    assert round_measured(-0.1234567, 6) == -0.123457

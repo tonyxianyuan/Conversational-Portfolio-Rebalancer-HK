@@ -12,7 +12,7 @@
       "share_count": 1000,
       "notional_hkd": 80000.0,
       "percent_of_portfolio_delta": -0.390244,
-      "rationale": "SELL 1000 CCC shares for 80000.0 HKD, 39.02% of pre-trade portfolio value, as part of the lowest-deviation whole-lot plan that satisfies every stated limit."
+      "rationale": "SELL 1000 CCC shares for 80000.0 HKD, 39.02% of pre-trade portfolio value, as part of the lowest-deviation plan that fits the legal lot sizes and satisfies every stated limit."
     },
     {
       "ticker": "AAA",
@@ -20,7 +20,7 @@
       "share_count": 500,
       "notional_hkd": 75000.0,
       "percent_of_portfolio_delta": 0.365854,
-      "rationale": "BUY 500 AAA shares for 75000.0 HKD, 36.59% of pre-trade portfolio value, as part of the lowest-deviation whole-lot plan that satisfies every stated limit."
+      "rationale": "BUY 500 AAA shares for 75000.0 HKD, 36.59% of pre-trade portfolio value, as part of the lowest-deviation plan that fits the legal lot sizes and satisfies every stated limit."
     }
   ],
   "pre_post_metrics": {
@@ -112,52 +112,52 @@
   ],
   "factor_exposures": {
     "growth": {
-      "pre": -0.205128,
-      "post": 0.273684,
-      "delta": 0.478812,
+      "pre": -0.195122,
+      "post": 0.253867,
+      "delta": 0.448989,
       "coverage_pre": 0.95122,
       "coverage_post": 0.92759,
-      "method": "Weighted average of the supplied scores over the covered asset weights, reported only when coverage includes every held asset."
+      "method": "Weight of the book exposed to the factor: each held asset's weight times its supplied score, with cash contributing zero and the figure reported only when every held asset carries a score."
     },
     "value": {
-      "pre": 0.612821,
-      "post": 0.173684,
-      "delta": -0.439136,
+      "pre": 0.582927,
+      "post": 0.161108,
+      "delta": -0.421819,
       "coverage_pre": 0.95122,
       "coverage_post": 0.92759,
-      "method": "Weighted average of the supplied scores over the covered asset weights, reported only when coverage includes every held asset."
+      "method": "Weight of the book exposed to the factor: each held asset's weight times its supplied score, with cash contributing zero and the figure reported only when every held asset carries a score."
     },
     "momentum": {
-      "pre": 0.048718,
-      "post": 0.289474,
-      "delta": 0.240756,
+      "pre": 0.046341,
+      "post": 0.268513,
+      "delta": 0.222172,
       "coverage_pre": 0.95122,
       "coverage_post": 0.92759,
-      "method": "Weighted average of the supplied scores over the covered asset weights, reported only when coverage includes every held asset."
+      "method": "Weight of the book exposed to the factor: each held asset's weight times its supplied score, with cash contributing zero and the figure reported only when every held asset carries a score."
     },
     "quality": {
-      "pre": 0.471795,
-      "post": 0.557895,
-      "delta": 0.0861,
+      "pre": 0.44878,
+      "post": 0.517498,
+      "delta": 0.068717,
       "coverage_pre": 0.95122,
       "coverage_post": 0.92759,
-      "method": "Weighted average of the supplied scores over the covered asset weights, reported only when coverage includes every held asset."
+      "method": "Weight of the book exposed to the factor: each held asset's weight times its supplied score, with cash contributing zero and the figure reported only when every held asset carries a score."
     },
     "low_volatility": {
-      "pre": 0.397436,
-      "post": 0.121053,
-      "delta": -0.276383,
+      "pre": 0.378049,
+      "post": 0.112287,
+      "delta": -0.265762,
       "coverage_pre": 0.95122,
       "coverage_post": 0.92759,
-      "method": "Weighted average of the supplied scores over the covered asset weights, reported only when coverage includes every held asset."
+      "method": "Weight of the book exposed to the factor: each held asset's weight times its supplied score, with cash contributing zero and the figure reported only when every held asset carries a score."
     },
     "size": {
-      "pre": 0.117949,
-      "post": 0.442105,
-      "delta": 0.324157,
+      "pre": 0.112195,
+      "post": 0.410093,
+      "delta": 0.297897,
       "coverage_pre": 0.95122,
       "coverage_post": 0.92759,
-      "method": "Weighted average of the supplied scores over the covered asset weights, reported only when coverage includes every held asset."
+      "method": "Weight of the book exposed to the factor: each held asset's weight times its supplied score, with cash contributing zero and the figure reported only when every held asset carries a score."
     }
   },
   "realized_gain_loss_summary": {
@@ -217,17 +217,17 @@
     ],
     "liquidity_flags": [
       {
-        "ticker": "CCC",
-        "flag": "NORMAL",
-        "average_daily_volume_20d": 900000.0,
-        "trade_to_adv_ratio": 0.001111,
-        "reason": "The trade is within the disclosed share of the 20-day average daily volume."
-      },
-      {
         "ticker": "AAA",
         "flag": "NORMAL",
         "average_daily_volume_20d": 2500000.0,
         "trade_to_adv_ratio": 0.0002,
+        "reason": "The trade is within the disclosed share of the 20-day average daily volume."
+      },
+      {
+        "ticker": "CCC",
+        "flag": "NORMAL",
+        "average_daily_volume_20d": 900000.0,
+        "trade_to_adv_ratio": 0.001111,
         "reason": "The trade is within the disclosed share of the 20-day average daily volume."
       }
     ],
@@ -248,7 +248,7 @@
     "human_review_required": true,
     "execution_disclaimer": "These are recommendations for human review: no order was sent, no broker was contacted, and nothing in this response executes a trade."
   },
-  "one_paragraph_rationale": "The rounded plan is to SELL 1000 CCC; BUY 500 AAA. Each instruction is a whole number of board lots, sizes the position as closely as a legal lot allows, and leaves the portfolio inside all 2 stated limit(s) after rounding, which the compliance check re-derives from the rounded shares rather than from the continuous target. These are decision support only: no order was sent and a human must review the list before acting on it. Hong Kong does not tax capital gains, so no tax amount is modelled, and no performance is promised.",
+  "one_paragraph_rationale": "The stated objective is MAXIMIZE_SHARPE. The rounded plan is to SELL 1000 CCC; BUY 500 AAA. Each side is sized in whole board lots, with a SELL also able to clear the odd lot the position already carries, so every instruction fits the position as closely as a legal lot allows, and the book stays inside all 2 stated limit(s) after rounding, which the compliance check re-derives from the rounded shares rather than from the continuous target. After rounding, derived annual volatility rises from 12.16% to 13.86% and the largest sector move is Financials from 39.02% to 0.00% of value. These are decision support only: no order was sent and a human must review the list before acting on it. Hong Kong does not tax capital gains, so no tax amount is modelled, and no performance is promised.",
   "constraint_relaxation_proposal": null,
   "errors": null
 }

@@ -14,8 +14,14 @@ from portfolio_rebalancer.codes import ErrorCode
 from portfolio_rebalancer.discrete import Trade
 from portfolio_rebalancer.execution import ExecutionPlan
 from portfolio_rebalancer.gains import GainLossSummary, LotRelief
-from portfolio_rebalancer.metrics import Analysis, FactorRow, MetricComparison
+from portfolio_rebalancer.metrics import (
+    Analysis,
+    FactorRow,
+    MetricComparison,
+    SectorRow,
+)
 from portfolio_rebalancer.models import ConstraintUnit, Diagnostic, Rounding
+from portfolio_rebalancer.money import round_measured
 from portfolio_rebalancer.relaxation import Relaxation, RelaxationProposal
 from portfolio_rebalancer.verification import Check, ComplianceReport
 
@@ -138,18 +144,14 @@ def _weight(value: Decimal, decimals: int) -> float:
 def _measured(value: float | None, decimals: int) -> float | None:
     """Render a computed number, half-even, keeping ``None`` as the answer.
 
-    The value arrives as a binary float from the risk arithmetic, so it is
-    converted through its shortest decimal form before quantising: a 0.062 that
-    prints as 0.062000000000000006 is the same number, and rounding the raw
-    float would turn representation noise into a published digit.
+    The rounding rule itself lives in ``money.round_measured`` so that a stage
+    which must decide something about a published statistic applies the same
+    arithmetic as the stage that publishes it.
     """
 
     if value is None:
         return None
-    quantised = Decimal(repr(value)).quantize(
-        Decimal(1).scaleb(-decimals), rounding=ROUND_HALF_EVEN
-    )
-    return float(quantised)
+    return round_measured(value, decimals)
 
 
 def _metric_payload(block: MetricComparison, decimals: int) -> dict[str, object]:
@@ -262,7 +264,8 @@ def _trade_payload(
         "rationale": (
             f"{trade.action} {trade.share_count} {trade.ticker} shares for "
             f"{amount} HKD, {share}% of pre-trade portfolio value, as part of the "
-            "lowest-deviation whole-lot plan that satisfies every stated limit."
+            "lowest-deviation plan that fits the legal lot sizes and satisfies "
+            "every stated limit."
         ),
     }
 
@@ -307,6 +310,7 @@ def build_ok_response(
     analysis: Analysis | None = None,
     gains: GainLossSummary | None = None,
     execution: ExecutionPlan | None = None,
+    objective: str | None = None,
     note: str = "",
 ) -> dict[str, object]:
     """Assemble the ``OK`` envelope around the rounded, rechecked book.
@@ -329,7 +333,14 @@ def build_ok_response(
             assumptions=list(assumptions),
             warnings=warnings,
             errors=None,
-            rationale=_ok_rationale(trades, report) + note,
+            rationale=_ok_rationale(
+                trades,
+                report,
+                analysis=analysis,
+                rounding=rounding,
+                objective=objective,
+            )
+            + note,
         ),
         "proposed_trades": [
             _trade_payload(trade, rounding.money_decimals, rounding.weight_decimals)
@@ -382,12 +393,95 @@ def build_ok_response(
     return response
 
 
+def _percent(value: float | None) -> str:
+    """Render a published decimal as a percentage for the prose.
+
+    The figure comes from an already-rounded statistic, so this only chooses
+    how to write it: the response's numeric fields keep their ``DECIMAL`` unit
+    and nothing is recomputed here.
+    """
+
+    return "unknown" if value is None else f"{value * 100:.2f}%"
+
+
+def _largest_sector_move(
+    rows: Sequence[SectorRow],
+    decimals: int,
+) -> SectorRow | None:
+    """The sector whose rounded weight moved most, or ``None`` if none moved.
+
+    Ties go to the alphabetically first sector, so the same book always yields
+    the same sentence.
+    """
+
+    moving: list[tuple[float, str, SectorRow]] = []
+    for row in rows:
+        delta = _measured(row.delta, decimals)
+        if delta is None or delta == 0.0:
+            continue
+        moving.append((abs(delta), row.sector, row))
+    if not moving:
+        return None
+    moving.sort(key=lambda item: (-item[0], item[1]))
+    return moving[0][2]
+
+
+def _exposure_clause(analysis: Analysis | None, rounding: Rounding) -> str:
+    """Name the risk and exposure moves, or say there were none.
+
+    ``Agent.md`` §4.9 requires the material exposure change in the paragraph; a
+    reader should not have to diff two objects to find it. Every figure quoted
+    is one the response already publishes, and a move that rounds away is not
+    reported as a move.
+    """
+
+    if analysis is None:
+        return ""
+    clauses: list[str] = []
+    volatility = analysis.metrics.values.get("volatility")
+    if volatility is not None:
+        before = _measured(volatility.pre, rounding.metric_decimals)
+        after = _measured(volatility.post, rounding.metric_decimals)
+        if before is not None and after is not None and before != after:
+            direction = "rises" if after > before else "falls"
+            clauses.append(
+                f"derived annual volatility {direction} from "
+                f"{_percent(before)} to {_percent(after)}"
+            )
+    sector = _largest_sector_move(analysis.sectors.rows, rounding.weight_decimals)
+    if sector is not None:
+        clauses.append(
+            f"the largest sector move is {sector.sector} from "
+            f"{_percent(_measured(sector.pre, rounding.weight_decimals))} to "
+            f"{_percent(_measured(sector.post, rounding.weight_decimals))} of value"
+        )
+    if not clauses:
+        return (
+            " After rounding, derived volatility and the sector mix are "
+            "unchanged at the published precision."
+        )
+    if len(clauses) == 1:
+        return f" After rounding, {clauses[0]}."
+    return f" After rounding, {clauses[0]} and {clauses[1]}."
+
+
 def _ok_rationale(
     trades: Sequence[Trade],
     report: ComplianceReport,
+    *,
+    analysis: Analysis | None = None,
+    rounding: Rounding,
+    objective: str | None = None,
 ) -> str:
-    """One paragraph stating what was done and what is not being claimed."""
+    """One paragraph stating what was done and what is not being claimed.
 
+    ``Agent.md`` §4.9 fixes the contents: the objective, the rounded trades,
+    the material risk and exposure change, the compliance result, and the tax
+    and data limits. Each clause is derived; a clause with nothing to say is
+    dropped rather than padded with a claim the arithmetic does not support.
+    """
+
+    stated = f"The stated objective is {objective}. " if objective else ""
     if trades:
         gestures = "; ".join(
             f"{trade.action} {trade.share_count} {trade.ticker}" for trade in trades
@@ -396,14 +490,16 @@ def _ok_rationale(
     else:
         move = "No trade improves the post-trade book over the current holdings"
     return (
-        f"{move}. Each instruction is a whole number of board lots, sizes the "
-        "position as closely as a legal lot allows, and leaves the portfolio "
-        f"inside all {len(report.checks)} stated limit(s) after rounding, which "
-        "the compliance check re-derives from the rounded shares rather than "
-        "from the continuous target. These are decision support only: no order "
-        "was sent and a human must review the list before acting on it. Hong "
-        "Kong does not tax capital gains, so no tax amount is modelled, and no "
-        "performance is promised."
+        f"{stated}{move}. Each side is sized in whole board lots, with a SELL "
+        "also able to clear the odd lot the position already carries, so every "
+        "instruction fits the position as closely as a legal lot allows, and "
+        f"the book stays inside all {len(report.checks)} stated limit(s) after "
+        "rounding, which the compliance check re-derives from the rounded "
+        f"shares rather than from the continuous target."
+        f"{_exposure_clause(analysis, rounding)}"
+        " These are decision support only: no order was sent and a human must "
+        "review the list before acting on it. Hong Kong does not tax capital "
+        "gains, so no tax amount is modelled, and no performance is promised."
     )
 
 
