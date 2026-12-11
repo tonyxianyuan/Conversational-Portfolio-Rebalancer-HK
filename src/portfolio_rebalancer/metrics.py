@@ -39,7 +39,7 @@ from __future__ import annotations
 
 import math
 from collections.abc import Callable, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
 
 import numpy as np
@@ -55,6 +55,21 @@ if TYPE_CHECKING:
 
 DECIMAL = "DECIMAL"
 RATIO = "RATIO"
+
+FACTOR_NAMES: tuple[str, ...] = (
+    "growth",
+    "value",
+    "momentum",
+    "quality",
+    "low_volatility",
+    "size",
+)
+
+_TOP_HOLDINGS = 5
+_BENCHMARK_ABSENT = (
+    "portfolio_state: no benchmark weights were supplied, so no benchmark "
+    "comparison is available"
+)
 
 
 @dataclass(frozen=True)
@@ -83,6 +98,10 @@ class MetricInputs:
     benchmark: tuple[float, ...] | None
     risk_free_rate_annual: float
     tolerance: float
+    sectors: tuple[str, ...] = ()
+    factor_scores: Mapping[str, tuple[float | None, ...]] = field(
+        default_factory=dict
+    )
 
 
 @dataclass(frozen=True)
@@ -169,6 +188,18 @@ def build_inputs(state: NormalizedState, validated: ValidatedInputs) -> MetricIn
         ),
         risk_free_rate_annual=config.risk_free_rate_annual,
         tolerance=config.numerical_tolerances.weight_sum,
+        sectors=tuple(
+            state.portfolio.universe.sector_by_ticker[ticker] for ticker in tickers
+        ),
+        factor_scores={
+            name: tuple(
+                None
+                if assets[ticker].factor_exposures is None
+                else getattr(assets[ticker].factor_exposures, name)
+                for ticker in tickers
+            )
+            for name in FACTOR_NAMES
+        },
     )
 
 
@@ -270,8 +301,7 @@ def _tracking_error(book: Book, inputs: MetricInputs) -> Measurement:
     if inputs.benchmark is None:
         return _unavailable(
             ErrorCode.MISSING_BENCHMARK,
-            "portfolio_state: no benchmark weights were supplied, so tracking "
-            "error has nothing to measure against",
+            _BENCHMARK_ABSENT,
             "benchmark",
         )
     active = np.asarray(book.asset_weights, dtype=np.float64) - np.asarray(
@@ -286,6 +316,20 @@ def _tracking_error(book: Book, inputs: MetricInputs) -> Measurement:
             "benchmark",
         )
     return Measurement(0.0 if variance <= 0.0 else math.sqrt(variance))
+
+
+def _concentration(book: Book, inputs: MetricInputs) -> Measurement:
+    """Sum of the five largest holding weights, or all of them if fewer."""
+
+    held = sorted(
+        (
+            weight
+            for weight in book.asset_weights
+            if weight > inputs.tolerance
+        ),
+        reverse=True,
+    )
+    return Measurement(sum(held[:_TOP_HOLDINGS]))
 
 
 @dataclass(frozen=True)
@@ -342,6 +386,15 @@ _SPECS: tuple[_Spec, ...] = (
         method=(
             "Square root of active' * covariance * active, where the active "
             "weights are the book's asset weights minus the benchmark weights."
+        ),
+    ),
+    _Spec(
+        key="concentration_risk",
+        unit=DECIMAL,
+        measure=_concentration,
+        method=(
+            "Sum of the weights of the five largest holdings, so a book spread "
+            "over fewer than five names reports the whole invested weight."
         ),
     ),
 )
@@ -410,3 +463,243 @@ def compare(
         values[spec.key] = comparison
         reasons.extend(found)
     return MetricsReport(values=values, diagnostics=_distinct(reasons))
+
+
+@dataclass(frozen=True)
+class SectorRow:
+    """One sector, in both books and in the benchmark."""
+
+    sector: str
+    pre: float
+    post: float
+    benchmark: float | None
+    pre_delta_vs_benchmark: float | None
+    post_delta_vs_benchmark: float | None
+    delta: float
+
+
+@dataclass(frozen=True)
+class SectorReport:
+    """Sector weights for the union of the book's sectors, in name order."""
+
+    rows: tuple[SectorRow, ...]
+    diagnostics: tuple[Diagnostic, ...]
+
+
+@dataclass(frozen=True)
+class FactorRow:
+    """One factor's exposure in both books, with the weight it covers."""
+
+    pre: float | None
+    post: float | None
+    delta: float | None
+    coverage_pre: float
+    coverage_post: float
+    method: str
+
+
+@dataclass(frozen=True)
+class FactorReport:
+    """The six factor exposures in contract order."""
+
+    rows: Mapping[str, FactorRow]
+    diagnostics: tuple[Diagnostic, ...]
+
+    def row(self, name: str) -> FactorRow:
+        return self.rows[name]
+
+
+@dataclass(frozen=True)
+class Analysis:
+    """Everything Phase 4 measures about one proposal."""
+
+    metrics: MetricsReport
+    sectors: SectorReport
+    factors: FactorReport
+    diagnostics: tuple[Diagnostic, ...]
+
+
+def _by_sector(book: Book, sectors: Sequence[str]) -> dict[str, float]:
+    totals: dict[str, float] = {}
+    for sector, weight in zip(sectors, book.asset_weights, strict=True):
+        totals[sector] = totals.get(sector, 0.0) + weight
+    return totals
+
+
+def sector_exposures(
+    pre: Book,
+    post: Book,
+    inputs: MetricInputs,
+) -> SectorReport:
+    """Weight per sector for both books, with the benchmark where supplied.
+
+    The union is the book's own sectors: normalization takes each asset's sector
+    as the single source, so the benchmark cannot name a sector the universe
+    does not carry (``Agent.md`` §5).
+    """
+
+    if pre.tickers != inputs.tickers or post.tickers != inputs.tickers:
+        raise ValueError("sector exposure needs one universe order")
+    if len(inputs.sectors) != len(inputs.tickers):
+        raise ValueError("sector exposure needs one sector per asset")
+
+    before = _by_sector(pre, inputs.sectors)
+    after = _by_sector(post, inputs.sectors)
+    benchmark = (
+        None
+        if inputs.benchmark is None
+        else _by_sector(
+            Book(
+                tickers=inputs.tickers,
+                asset_weights=inputs.benchmark,
+                cash_weight=0.0,
+            ),
+            inputs.sectors,
+        )
+    )
+
+    rows: list[SectorRow] = []
+    for sector in sorted(before.keys() | after.keys()):
+        pre_weight = before.get(sector, 0.0)
+        post_weight = after.get(sector, 0.0)
+        benchmark_weight = None if benchmark is None else benchmark.get(sector, 0.0)
+        rows.append(
+            SectorRow(
+                sector=sector,
+                pre=pre_weight,
+                post=post_weight,
+                benchmark=benchmark_weight,
+                pre_delta_vs_benchmark=None
+                if benchmark_weight is None
+                else pre_weight - benchmark_weight,
+                post_delta_vs_benchmark=None
+                if benchmark_weight is None
+                else post_weight - benchmark_weight,
+                delta=post_weight - pre_weight,
+            )
+        )
+    reasons = (
+        ()
+        if benchmark is not None
+        else (
+            Diagnostic(
+                code=ErrorCode.MISSING_BENCHMARK,
+                message=_BENCHMARK_ABSENT,
+                field_path="benchmark",
+            ),
+        )
+    )
+    return SectorReport(rows=tuple(rows), diagnostics=reasons)
+
+
+def _factor_value(
+    book: Book,
+    scores: tuple[float | None, ...],
+    tolerance: float,
+    name: str,
+) -> tuple[float | None, float, Diagnostic | None]:
+    """One factor's exposure, its coverage, and why it is null if it is."""
+
+    covered = sum(
+        weight
+        for weight, score in zip(book.asset_weights, scores, strict=True)
+        if score is not None
+    )
+    incomplete = any(
+        score is None
+        for weight, score in zip(book.asset_weights, scores, strict=True)
+        if abs(weight) > tolerance
+    )
+    if incomplete:
+        return (
+            None,
+            covered,
+            Diagnostic(
+                code=ErrorCode.MISSING_FACTOR_EXPOSURE,
+                message=(
+                    "market_data.assets: a factor score is missing for a held "
+                    f"asset, so the {name} exposure is unavailable"
+                ),
+                field_path="assets",
+            ),
+        )
+    if covered <= tolerance:
+        # No asset carries both a score and a weight: the average has no
+        # denominator, which is unavailable rather than zero.
+        return (
+            None,
+            0.0,
+            Diagnostic(
+                code=ErrorCode.ZERO_DENOMINATOR,
+                message=(
+                    "no held asset carries a weight and a factor score, so the "
+                    f"{name} exposure has no denominator"
+                ),
+                field_path="assets",
+            ),
+        )
+    total = sum(
+        weight * score
+        for weight, score in zip(book.asset_weights, scores, strict=True)
+        if score is not None
+    )
+    return total / covered, covered, None
+
+
+def factor_exposures(
+    pre: Book,
+    post: Book,
+    inputs: MetricInputs,
+) -> FactorReport:
+    """The six factor exposures, null unless coverage is complete.
+
+    Coverage is the weight that carries a score, so a partially scored book
+    reports how much of it is covered but never a number pretending to describe
+    the whole. The average divides by the covered weight, which keeps a
+    cash-diluted book honest: it averages the invested leg rather than
+    renormalising it back to a fully invested one.
+    """
+
+    rows: dict[str, FactorRow] = {}
+    reasons: list[Diagnostic] = []
+    for name in FACTOR_NAMES:
+        scores = inputs.factor_scores.get(name)
+        if scores is None:
+            scores = tuple(None for _ in inputs.tickers)
+        before, coverage_pre, pre_reason = _factor_value(
+            pre, scores, inputs.tolerance, name
+        )
+        after, coverage_post, post_reason = _factor_value(
+            post, scores, inputs.tolerance, name
+        )
+        found = [item for item in (pre_reason, post_reason) if item is not None]
+        reasons.extend(found)
+        rows[name] = FactorRow(
+            pre=before,
+            post=after,
+            delta=None if before is None or after is None else after - before,
+            coverage_pre=coverage_pre,
+            coverage_post=coverage_post,
+            method=_method(
+                "Weighted average of the supplied scores over the covered asset "
+                "weights, reported only when coverage includes every held asset.",
+                found,
+            ),
+        )
+    return FactorReport(rows=rows, diagnostics=_distinct(reasons))
+
+
+def analyse(pre: Book, post: Book, inputs: MetricInputs) -> Analysis:
+    """Measure one proposal: metrics, sector weights, and factor exposures."""
+
+    metrics = compare(pre, post, inputs)
+    sectors = sector_exposures(pre, post, inputs)
+    factors = factor_exposures(pre, post, inputs)
+    return Analysis(
+        metrics=metrics,
+        sectors=sectors,
+        factors=factors,
+        diagnostics=_distinct(
+            (*metrics.diagnostics, *sectors.diagnostics, *factors.diagnostics)
+        ),
+    )

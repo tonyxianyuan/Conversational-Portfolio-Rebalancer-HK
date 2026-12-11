@@ -12,7 +12,10 @@ from portfolio_rebalancer.codes import ErrorCode
 from portfolio_rebalancer.metrics import (
     Book,
     MetricInputs,
+    analyse,
     compare,
+    factor_exposures,
+    sector_exposures,
 )
 
 # Two assets: annual volatilities 0.20 and 0.10, correlation 0.50.
@@ -174,6 +177,7 @@ def test_metric_units_are_fixed_per_metric() -> None:
         "sharpe_ratio": "RATIO",
         "beta": "RATIO",
         "tracking_error_vs_benchmark": "DECIMAL",
+        "concentration_risk": "DECIMAL",
     }
 
 
@@ -183,3 +187,189 @@ def test_the_two_books_must_share_the_universe_order() -> None:
 
     with pytest.raises(ValueError):
         compare(_book((0.6, 0.4)), other, inputs)
+
+
+
+# --- Sector, concentration and factor exposures (P4.1b) -------------------
+
+SECTORS = ("Technology", "Technology", "Financials")
+GROWTH = (0.8, 0.2, -0.4)
+
+
+def _three_inputs(
+    *,
+    benchmark: tuple[float, ...] | None = (0.5, 0.25, 0.25),
+    growth: tuple[float | None, ...] = GROWTH,
+) -> MetricInputs:
+    return MetricInputs(
+        tickers=("AAA", "BBB", "CCC"),
+        expected_returns=(0.10, 0.08, 0.05),
+        betas=(1.2, 0.8, 1.0),
+        covariance=np.eye(3, dtype=np.float64) * 0.04,
+        benchmark=benchmark,
+        risk_free_rate_annual=0.03,
+        tolerance=TOLERANCE,
+        sectors=SECTORS,
+        factor_scores={"growth": growth},
+    )
+
+
+def _three_book(asset_weights: tuple[float, float, float], cash: float = 0.0) -> Book:
+    return Book(
+        tickers=("AAA", "BBB", "CCC"),
+        asset_weights=asset_weights,
+        cash_weight=cash,
+    )
+
+
+def test_sector_weights_are_summed_per_sector_for_both_books() -> None:
+    report = sector_exposures(
+        _three_book((0.4, 0.3, 0.3)),
+        _three_book((0.2, 0.3, 0.5)),
+        _three_inputs(),
+    )
+
+    rows = {row.sector: row for row in report.rows}
+    assert rows["Technology"].pre == pytest.approx(0.7)
+    assert rows["Technology"].post == pytest.approx(0.5)
+    assert rows["Technology"].delta == pytest.approx(-0.2)
+    assert rows["Financials"].pre == pytest.approx(0.3)
+    # Benchmark: Technology 0.5 + 0.25 = 0.75, Financials 0.25.
+    assert rows["Technology"].benchmark == pytest.approx(0.75)
+    assert rows["Technology"].pre_delta_vs_benchmark == pytest.approx(-0.05)
+    assert rows["Technology"].post_delta_vs_benchmark == pytest.approx(-0.25)
+    assert report.diagnostics == ()
+
+
+def test_sector_rows_are_ordered_by_name() -> None:
+    report = sector_exposures(
+        _three_book((0.4, 0.3, 0.3)),
+        _three_book((0.4, 0.3, 0.3)),
+        _three_inputs(),
+    )
+
+    assert [row.sector for row in report.rows] == ["Financials", "Technology"]
+
+
+def test_without_a_benchmark_the_sector_comparison_is_null_not_zero() -> None:
+    report = sector_exposures(
+        _three_book((0.4, 0.3, 0.3)),
+        _three_book((0.4, 0.3, 0.3)),
+        _three_inputs(benchmark=None),
+    )
+
+    for row in report.rows:
+        assert row.benchmark is None
+        assert row.pre_delta_vs_benchmark is None
+        assert row.post_delta_vs_benchmark is None
+        assert row.pre == pytest.approx(0.7 if row.sector == "Technology" else 0.3)
+    assert [item.code for item in report.diagnostics] == [ErrorCode.MISSING_BENCHMARK]
+
+
+def test_concentration_sums_the_five_largest_holdings() -> None:
+    weights = (0.10, 0.20, 0.30, 0.25, 0.05, 0.10)
+    inputs = MetricInputs(
+        tickers=("A", "B", "C", "D", "E", "F"),
+        expected_returns=(0.1,) * 6,
+        betas=(1.0,) * 6,
+        covariance=np.eye(6, dtype=np.float64),
+        benchmark=None,
+        risk_free_rate_annual=0.0,
+        tolerance=TOLERANCE,
+    )
+    book = Book(tickers=inputs.tickers, asset_weights=weights, cash_weight=0.0)
+
+    report = compare(book, book, inputs)
+
+    # The five largest are 0.30 + 0.25 + 0.20 + 0.10 + 0.10, leaving 0.05 out.
+    assert report.value("concentration_risk").pre == pytest.approx(0.95)
+    assert report.value("concentration_risk").unit == "DECIMAL"
+
+
+def test_concentration_covers_the_invested_weight_when_there_are_few_holdings() -> None:
+    report = compare(
+        _three_book((0.32, 0.24, 0.24), cash=0.2),
+        _three_book((0.32, 0.24, 0.24), cash=0.2),
+        _three_inputs(),
+    )
+
+    # Cash is not a holding: the three names sum to the whole invested weight.
+    assert report.value("concentration_risk").pre == pytest.approx(0.8)
+
+
+def test_factor_exposure_is_the_covered_weighted_average() -> None:
+    report = factor_exposures(
+        _three_book((0.4, 0.3, 0.3)),
+        _three_book((0.2, 0.3, 0.5)),
+        _three_inputs(),
+    )
+
+    growth = report.row("growth")
+    # 0.4*0.8 + 0.3*0.2 + 0.3*(-0.4) = 0.26 and 0.2*0.8 + 0.3*0.2 + 0.5*(-0.4) = 0.02.
+    assert growth.pre == pytest.approx(0.26)
+    assert growth.post == pytest.approx(0.02)
+    assert growth.delta == pytest.approx(-0.24)
+    assert growth.coverage_pre == pytest.approx(1.0)
+    assert growth.coverage_post == pytest.approx(1.0)
+    # The other five factors are supplied by nobody, so they are unavailable.
+    assert {item.code for item in report.diagnostics} == {
+        ErrorCode.MISSING_FACTOR_EXPOSURE
+    }
+    assert len(report.diagnostics) == 5
+
+
+def test_partial_factor_coverage_reports_the_coverage_but_no_value() -> None:
+    report = factor_exposures(
+        _three_book((0.4, 0.3, 0.3)),
+        _three_book((0.2, 0.3, 0.5)),
+        _three_inputs(growth=(0.8, 0.2, None)),
+    )
+
+    growth = report.row("growth")
+    assert growth.pre is None
+    assert growth.post is None
+    assert growth.delta is None
+    assert growth.coverage_pre == pytest.approx(0.7)
+    assert growth.coverage_post == pytest.approx(0.5)
+    assert "null" in growth.method
+    codes = [item.code for item in report.diagnostics]
+    assert set(codes) == {ErrorCode.MISSING_FACTOR_EXPOSURE}
+    # growth is partial, the other five are absent altogether.
+    assert len(codes) == 6
+    assert any("growth" in item.message for item in report.diagnostics)
+
+
+def test_every_factor_is_published_even_when_the_scores_are_absent() -> None:
+    report = factor_exposures(
+        _three_book((0.4, 0.3, 0.3)),
+        _three_book((0.4, 0.3, 0.3)),
+        _three_inputs(),
+    )
+
+    assert set(report.rows) == {
+        "growth",
+        "value",
+        "momentum",
+        "quality",
+        "low_volatility",
+        "size",
+    }
+    # Only growth is supplied; the other five are unavailable, each with its own
+    # condition, and none of them is reported as zero.
+    for name in ("value", "momentum", "quality", "low_volatility", "size"):
+        assert report.row(name).pre is None, name
+    assert len(report.diagnostics) == 5
+
+
+def test_analyse_reports_each_absent_input_once() -> None:
+    inputs = _three_inputs(benchmark=None)
+
+    report = analyse(
+        _three_book((0.4, 0.3, 0.3)),
+        _three_book((0.4, 0.3, 0.3)),
+        inputs,
+    )
+
+    codes = [item.code for item in report.diagnostics]
+    # Tracking error and the sector comparisons share one benchmark absence.
+    assert codes.count(ErrorCode.MISSING_BENCHMARK) == 1
