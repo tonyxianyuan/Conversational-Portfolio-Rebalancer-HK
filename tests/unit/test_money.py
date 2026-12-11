@@ -95,8 +95,9 @@ def test_a_large_exponent_is_quantised_rather_than_refused() -> None:
 
 
 def test_a_non_finite_statistic_is_passed_through_unrounded() -> None:
-    # This helper does not invent a number where there is none: a caller that
-    # must not publish an infinity screens it out before printing, and the
-    # response schema refuses one at serialisation if a caller forgets.
+    # This helper does not invent a number where there is none, and it does not
+    # hide one either: a caller that must not publish an infinity screens it out
+    # first. The response assembly is the backstop, and it refuses one at
+    # serialisation rather than writing a body no JSON reader can parse.
     assert round_measured(float("inf"), 6) == float("inf")
     assert round_measured(float("nan"), 6) != round_measured(float("nan"), 6)

@@ -495,7 +495,7 @@ def _exposure_clause(analysis: Analysis | None, rounding: Rounding) -> str:
         return (
             f" After rounding, {' and '.join(measured)} "
             f"{'is' if len(measured) == 1 else 'are'} unchanged at the "
-            "published precision."
+            "precision this sentence prints."
         )
     if len(clauses) == 1:
         return f" After rounding, {clauses[0]}."

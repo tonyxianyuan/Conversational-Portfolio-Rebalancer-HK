@@ -162,7 +162,7 @@ def test_a_move_too_small_to_print_is_not_announced() -> None:
 
     assert "rises" not in text
     assert "falls" not in text
-    assert "unchanged at the published precision" in text
+    assert "unchanged at the precision this sentence prints" in text
 
 
 def test_a_volatility_the_response_withholds_is_not_called_unchanged() -> None:
@@ -210,7 +210,57 @@ def test_a_sector_that_does_not_print_a_move_is_not_named() -> None:
     )
 
     assert "largest sector move" not in text
-    assert "unchanged at the published precision" in text
+    assert "unchanged at the precision this sentence prints" in text
+
+
+def test_both_columns_unchanged_reads_as_a_plural() -> None:
+    # Volatility was measured and held, and the sector mix was measured and
+    # held, so both are named and the verb agrees with the list.
+    text = _ok_rationale(
+        (),
+        _report(),
+        analysis=_analysis(
+            volatility=(0.12, 0.12),
+            sectors=(_sector("Financials", 0.4, 0.4),),
+        ),
+        rounding=ROUNDING,
+    )
+
+    assert (
+        "derived annual volatility and the sector mix are unchanged at the "
+        "precision this sentence prints" in text
+    )
+
+
+def test_an_analysis_without_a_volatility_key_says_nothing_about_it() -> None:
+    # The live envelope always carries the key, but the clause must key off the
+    # measurement rather than off the map being populated.
+    analysis = _analysis(volatility=None, sectors=())
+    assert "volatility" not in analysis.metrics.values
+
+    text = _ok_rationale((), _report(), analysis=analysis, rounding=ROUNDING)
+
+    assert "volatility" not in text
+    assert "unchanged" not in text
+
+
+def test_a_sector_move_across_zero_is_ranked_by_its_size() -> None:
+    # -1.00% to 1.00% is a 2.00-point move; ranking on the signed difference
+    # would call it zero.
+    text = _ok_rationale(
+        (),
+        _report(),
+        analysis=_analysis(
+            volatility=None,
+            sectors=(
+                _sector("Neg", -0.01, 0.01),
+                _sector("Flat", 0.10, 0.11),
+            ),
+        ),
+        rounding=ROUNDING,
+    )
+
+    assert "the largest sector move is Neg from -1.00% to 1.00% of value" in text
 
 
 def test_a_tie_after_printing_goes_to_the_first_sector_by_name() -> None:
