@@ -12,6 +12,7 @@ from jsonschema import Draft202012Validator, FormatChecker
 
 from portfolio_rebalancer.codes import ErrorCode
 from portfolio_rebalancer.discrete import Trade
+from portfolio_rebalancer.gains import GainLossSummary, LotRelief
 from portfolio_rebalancer.metrics import Analysis, FactorRow, MetricComparison
 from portfolio_rebalancer.models import ConstraintUnit, Diagnostic, Rounding
 from portfolio_rebalancer.relaxation import Relaxation, RelaxationProposal
@@ -171,6 +172,38 @@ def _factor_payload(row: FactorRow, decimals: int) -> dict[str, object]:
     }
 
 
+def _lot_payload(row: LotRelief, money_decimals: int) -> dict[str, object]:
+    return {
+        "ticker": row.ticker,
+        "lot_id": row.lot_id,
+        "sale_shares": row.sale_shares,
+        "proceeds_hkd": _money(row.proceeds_hkd, money_decimals),
+        "cost_basis_hkd": _money(row.cost_basis_hkd, money_decimals),
+        "realized_gain_loss_hkd": _money(row.realized_gain_loss_hkd, money_decimals),
+        "holding_period_days": row.holding_period_days,
+    }
+
+
+def _gain_loss_payload(
+    summary: GainLossSummary,
+    money_decimals: int,
+) -> dict[str, object]:
+    return {
+        "status": summary.status,
+        "lots": [_lot_payload(row, money_decimals) for row in summary.lots],
+        "total_realized_gain_loss_hkd": (
+            None
+            if summary.total_realized_gain_loss_hkd is None
+            else _money(summary.total_realized_gain_loss_hkd, money_decimals)
+        ),
+        # Hong Kong does not tax capital gains on disposals, so this is false by
+        # law rather than by configuration, and no tax amount is invented.
+        "taxes_applicable": summary.taxes_applicable,
+        "assumptions": list(summary.assumptions),
+        "warnings": [asdict(warning) for warning in summary.warnings],
+    }
+
+
 def _trade_payload(
     trade: Trade,
     money_decimals: int,
@@ -234,6 +267,7 @@ def build_ok_response(
     warnings: Sequence[Diagnostic],
     rounding: Rounding,
     analysis: Analysis | None = None,
+    gains: GainLossSummary | None = None,
     note: str = "",
 ) -> dict[str, object]:
     """Assemble the ``OK`` envelope around the rounded, rechecked book.
@@ -298,6 +332,10 @@ def build_ok_response(
             name: _factor_payload(row, rounding.weight_decimals)
             for name, row in analysis.factors.rows.items()
         }
+    if gains is not None:
+        response["realized_gain_loss_summary"] = _gain_loss_payload(
+            gains, rounding.money_decimals
+        )
     return response
 
 

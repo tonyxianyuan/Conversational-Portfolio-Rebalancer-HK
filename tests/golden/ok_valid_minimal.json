@@ -160,7 +160,28 @@
       "method": "Weighted average of the supplied scores over the covered asset weights, reported only when coverage includes every held asset."
     }
   },
-  "realized_gain_loss_summary": null,
+  "realized_gain_loss_summary": {
+    "status": "CALCULATED",
+    "lots": [
+      {
+        "ticker": "CCC",
+        "lot_id": "CCC-2026-001",
+        "sale_shares": 1000,
+        "proceeds_hkd": 80000.0,
+        "cost_basis_hkd": 95000.0,
+        "realized_gain_loss_hkd": -15000.0,
+        "holding_period_days": 109
+      }
+    ],
+    "total_realized_gain_loss_hkd": -15000.0,
+    "taxes_applicable": false,
+    "assumptions": [
+      "Cost basis is the supplied unit cost of each lot, relieved first-in-first-out by acquisition date and then by lot id.",
+      "Proceeds are the gross trade notional; the statutory fees charged on each trade are reported with that trade and are not netted into this summary.",
+      "Hong Kong does not tax capital gains on share disposals, so this summary is informational and is not tax advice."
+    ],
+    "warnings": []
+  },
   "constraint_compliance_check": {
     "all_satisfied": true,
     "rechecked_after_rounding": true,

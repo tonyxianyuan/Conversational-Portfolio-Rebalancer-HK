@@ -24,6 +24,7 @@ from portfolio_rebalancer.feasibility import (
     constraints_from_objective,
     exclusion_conflicts,
 )
+from portfolio_rebalancer.gains import realized_gain_loss
 from portfolio_rebalancer.logging_config import (
     configure_logging,
     new_request_id,
@@ -484,6 +485,7 @@ def _propose(
             warnings=_unique((*warnings, *analysis.diagnostics)),
             rounding=result.calculation_config.rounding,
             analysis=analysis,
+            gains=realized_gain_loss(result, outcome.rounded),
             note=repaired,
         )
     )

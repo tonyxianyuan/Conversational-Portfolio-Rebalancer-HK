@@ -16,6 +16,7 @@ how many attempts that may take, and after the last one the response is
 
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
+from datetime import date
 from decimal import Decimal
 
 import numpy as np
@@ -23,6 +24,7 @@ import numpy as np
 from portfolio_rebalancer.codes import ErrorCode
 from portfolio_rebalancer.constraints import ParsedConstraint, canonical_id_key
 from portfolio_rebalancer.discrete import RoundedPortfolio, Trade, trade_fee
+from portfolio_rebalancer.gains import fifo_relief
 from portfolio_rebalancer.models import (
     ConstraintUnit,
     CostLot,
@@ -315,6 +317,7 @@ class _Facts:
     prices: Mapping[str, Decimal]
     tolerance: Decimal
     quantum: Decimal
+    sale_date: date
 
 
 def _solve_vector_distance(
@@ -352,7 +355,9 @@ def _realized_gain(
     The cap is on total realized gains, so the figure is the sum over every sell.
     Cost basis comes from the supplied lots in acquisition order; a holding that
     sells more shares than its lots describe is unavailable rather than zero,
-    because zero is a number and this is a missing one.
+    because zero is a number and this is a missing one. The relief itself lives
+    in ``gains.fifo_relief`` so the cap and the published summary can never
+    disagree about which lot was sold.
     """
 
     total = Decimal(0)
@@ -364,18 +369,19 @@ def _realized_gain(
         # only the last would understate the gain the cap is measured against.
         sells[trade.ticker] = sells.get(trade.ticker, Decimal(0)) + trade.share_count
     for ticker, sold in sells.items():
-        lots = list(facts.lots.get(ticker, ()))
-        remaining = sold
-        basis = Decimal(0)
-        for lot in sorted(lots, key=lambda item: (item.acquisition_date, item.lot_id)):
-            if remaining <= 0:
-                break
-            take = min(Decimal(lot.quantity), remaining)
-            basis += take * to_decimal(lot.unit_cost_hkd)
-            remaining -= take
-        if remaining > 0:
+        rows, shortfall = fifo_relief(
+            ticker=ticker,
+            sale_shares=int(sold),
+            lots=facts.lots.get(ticker, ()),
+            price_hkd=facts.prices[ticker],
+            sale_date=facts.sale_date,
+        )
+        if shortfall > 0:
             return None
-        total += sold * facts.prices[ticker] - basis
+        total += sum(
+            (row.realized_gain_loss_hkd for row in rows),
+            Decimal(0),
+        )
     return total
 
 
@@ -618,6 +624,7 @@ def _evaluated(
         quantum=Decimal(1).scaleb(
             -validated.calculation_config.rounding.weight_decimals
         ),
+        sale_date=validated.portfolio_state.as_of.date(),
     )
     checks = tuple(
         _check(item, facts)
