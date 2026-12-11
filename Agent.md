@@ -238,6 +238,8 @@ When `transaction_costs` is supplied, estimated costs are deducted from availabl
 | `beta` | Unitless weighted asset beta |
 | `concentration_risk` | Top-five post/pre holding weight sum as a decimal |
 
+Every post value is computed from the rounded book that §4.6 rechecked, never from the continuous target: the response must describe the portfolio the client would actually hold.
+
 `delta` means `post - pre`; for positive loss magnitudes, a negative delta indicates improvement. A zero denominator returns `null`, not infinity.
 
 `unit` is fixed per metric and is never inferred from the value. Both values are serialized as plain JSON numbers; `RATIO` marks a unitless quantity so a client never formats it as a percentage.
@@ -262,7 +264,7 @@ All weights and deltas are decimals. Missing benchmark data produces `null` benc
 
 ### 4.4 Factor Exposures
 
-`factor_exposures` requires `growth`, `value`, `momentum`, `quality`, `low_volatility`, and `size`. Each contains `{pre, post, delta, coverage_pre, coverage_post, method}`. Values are weighted averages of supplied asset scores. Coverage is the holding weight with available scores. A factor value is `null` unless coverage is complete for the relevant holdings; partial coverage is reported but never presented as a complete exposure.
+`factor_exposures` requires `growth`, `value`, `momentum`, `quality`, `low_volatility`, and `size`. Each contains `{pre, post, delta, coverage_pre, coverage_post, method}`. Values are weighted averages of supplied asset scores, divided by the covered weight rather than by one, so a cash-diluted book averages its invested leg instead of being renormalised to a fully invested one. Coverage is the holding weight with available scores. A factor value is `null` unless coverage is complete for the relevant holdings; partial coverage is reported but never presented as a complete exposure.
 
 ### 4.5 Realized Gain/Loss Summary
 

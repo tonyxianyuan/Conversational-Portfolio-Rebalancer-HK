@@ -41,6 +41,7 @@ from portfolio_rebalancer.models import (
     Diagnostic,
     ObjectiveType,
     PipelineFailure,
+    distinct_diagnostics,
 )
 from portfolio_rebalancer.normalization import (
     ASSUMPTION_ZERO_COSTS,
@@ -483,7 +484,7 @@ def _propose(
             report=outcome.report,
             data_timestamp=data_timestamp,
             assumptions=(*assumptions,),
-            warnings=_unique((*warnings, *analysis.diagnostics)),
+            warnings=distinct_diagnostics((*warnings, *analysis.diagnostics)),
             rounding=result.calculation_config.rounding,
             analysis=analysis,
             gains=realized_gain_loss(result, outcome.rounded),
@@ -491,20 +492,6 @@ def _propose(
             note=repaired,
         )
     )
-
-
-def _unique(diagnostics: Sequence[Diagnostic]) -> tuple[Diagnostic, ...]:
-    """Keep one line per condition, so a shared absence is not reported twice."""
-
-    seen: set[tuple[str, str, str | None]] = set()
-    ordered: list[Diagnostic] = []
-    for item in diagnostics:
-        key = (item.code.value, item.message, item.field_path)
-        if key in seen:
-            continue
-        seen.add(key)
-        ordered.append(item)
-    return tuple(ordered)
 
 
 def _argument_parser() -> argparse.ArgumentParser:

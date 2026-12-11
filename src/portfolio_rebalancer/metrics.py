@@ -46,7 +46,7 @@ import numpy as np
 from numpy.typing import NDArray
 
 from portfolio_rebalancer.codes import ErrorCode
-from portfolio_rebalancer.models import Diagnostic
+from portfolio_rebalancer.models import Diagnostic, distinct_diagnostics
 from portfolio_rebalancer.normalization import NormalizedPortfolio, NormalizedState
 from portfolio_rebalancer.validation import ValidatedInputs
 
@@ -557,20 +557,6 @@ def _comparison(
     )
 
 
-def _distinct(reasons: Sequence[Diagnostic]) -> tuple[Diagnostic, ...]:
-    """Keep the first occurrence of each condition, so one absence is one line."""
-
-    seen: set[tuple[str, str, str | None]] = set()
-    ordered: list[Diagnostic] = []
-    for reason in reasons:
-        key = (reason.code.value, reason.message, reason.field_path)
-        if key in seen:
-            continue
-        seen.add(key)
-        ordered.append(reason)
-    return tuple(ordered)
-
-
 def compare(
     pre: Book,
     post: Book,
@@ -589,7 +575,7 @@ def compare(
         comparison, found = _comparison(spec, before, after)
         values[spec.key] = comparison
         reasons.extend(found)
-    return MetricsReport(values=values, diagnostics=_distinct(reasons))
+    return MetricsReport(values=values, diagnostics=distinct_diagnostics(reasons))
 
 
 @dataclass(frozen=True)
@@ -813,7 +799,7 @@ def factor_exposures(
                 found,
             ),
         )
-    return FactorReport(rows=rows, diagnostics=_distinct(reasons))
+    return FactorReport(rows=rows, diagnostics=distinct_diagnostics(reasons))
 
 
 def analyse(pre: Book, post: Book, inputs: MetricInputs) -> Analysis:
@@ -826,7 +812,7 @@ def analyse(pre: Book, post: Book, inputs: MetricInputs) -> Analysis:
         metrics=metrics,
         sectors=sectors,
         factors=factors,
-        diagnostics=_distinct(
+        diagnostics=distinct_diagnostics(
             (*metrics.diagnostics, *sectors.diagnostics, *factors.diagnostics)
         ),
     )

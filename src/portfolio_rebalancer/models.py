@@ -85,6 +85,26 @@ class Diagnostic:
     field_path: str | None
 
 
+def distinct_diagnostics(items: Sequence[Diagnostic]) -> tuple[Diagnostic, ...]:
+    """Keep the first occurrence of each condition, so one absence is one line.
+
+    Two metrics can depend on the same missing input, and a warning repeated per
+    metric would read as several problems. The key is the whole diagnostic, not
+    just its code: two different conditions may share a code and are still two
+    lines.
+    """
+
+    seen: set[tuple[str, str, str | None]] = set()
+    ordered: list[Diagnostic] = []
+    for item in items:
+        key = (item.code.value, item.message, item.field_path)
+        if key in seen:
+            continue
+        seen.add(key)
+        ordered.append(item)
+    return tuple(ordered)
+
+
 PipelineStatus = Literal[
     "INPUT_ERROR",
     "INFEASIBLE",
