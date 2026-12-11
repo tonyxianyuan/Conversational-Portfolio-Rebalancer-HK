@@ -41,12 +41,14 @@ The property that does hold, and the reason the order is still the useful one,
 is conditional and easy to check. Given that every sell is a net credit, the
 sell block only raises the running balance and the buy block only lowers it,
 because each partial sum of the buy notional is at most the whole of it. So the
-low point of the sequence is the smaller of the opening balance and the final
-one - not the final balance by itself, which would be true only for a plan that
-spends back everything it raises. What the ordering buys is a bound: the plan
-is never short of the money it starts with, and never short of the money it
-finishes with. Neither the credit nor the settlement timing is assumed; both
-are stated as inputs the reader can check against their own fee schedule.
+running balance never falls below the smaller of the opening balance and the
+final one. Which of the two is the low point depends on the plan and is not
+worth guessing: when the plan spends at least everything the sells raise, the
+final balance is the low point; when it does not, the opening balance is, and
+the sequence never dips below where it started. What the ordering buys is a
+bound of that shape, not an allowance to spend. Neither the credit nor the
+settlement timing is assumed; both are stated as inputs the reader can check
+against their own fee schedule.
 """
 
 import math

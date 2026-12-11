@@ -2,7 +2,7 @@
 
 import json
 from collections.abc import Mapping, Sequence
-from dataclasses import asdict
+from dataclasses import asdict, dataclass
 from datetime import UTC, datetime
 from decimal import ROUND_HALF_EVEN, ROUND_HALF_UP, Decimal
 from functools import lru_cache
@@ -397,7 +397,7 @@ def build_ok_response(
     return response
 
 
-def _percent(value: float | None, decimals: int) -> float:
+def _percent(value: float, decimals: int) -> float:
     """Round a published decimal to a percentage at ``decimals`` places.
 
     The prose prints percentages, so it has to decide "did this move?" at the
@@ -405,55 +405,74 @@ def _percent(value: float | None, decimals: int) -> float:
     sentence produced clauses like "volatility rises from 12.16% to 12.16%".
     """
 
-    return round_measured(value * 100.0, decimals) if value is not None else 0.0
+    return round_measured(value * 100.0, decimals)
+
+
+@dataclass(frozen=True)
+class _SectorMove:
+    """One sector's move, already printed: what the sentence will say."""
+
+    sector: str
+    opening: float
+    closing: float
 
 
 def _largest_sector_move(
     rows: Sequence[SectorRow],
     decimals: int,
-) -> SectorRow | None:
+) -> _SectorMove | None:
     """The sector whose printed percentage moved most, or ``None`` if none did.
 
-    Ties go to the alphabetically first sector, so the same book always yields
-    the same sentence.
+    The ranking uses the printed figures, not the raw weights: 0.1001 to 0.1203
+    and 0.0 to 0.0202 both print as a 2.02-point move, and ranking on the raw
+    difference would pick whichever floated higher while the sentence showed
+    two equal moves. The difference is taken in whole hundredths of a point, so
+    12.03 - 10.01 and 2.02 - 0.00 are the same integer and a real tie stays a
+    tie instead of becoming 2.0199999999999996. Ties go to the alphabetically
+    first sector, so the same book always yields the same sentence.
     """
 
-    moving: list[tuple[float, str, SectorRow]] = []
+    moves: list[tuple[int, str, float, float]] = []
     for row in rows:
         before = _measured(row.pre, decimals)
         after = _measured(row.post, decimals)
         if before is None or after is None:
             continue
-        move = _percent(after, _PERCENT_DECIMALS) - _percent(
-            before, _PERCENT_DECIMALS
-        )
-        if move == 0.0:
+        opening = _percent(before, _PERCENT_DECIMALS)
+        closing = _percent(after, _PERCENT_DECIMALS)
+        moved = abs(round(closing * 100) - round(opening * 100))
+        if moved == 0:
             continue
-        moving.append((abs(move), row.sector, row))
-    if not moving:
+        moves.append((moved, row.sector, opening, closing))
+    if not moves:
         return None
-    moving.sort(key=lambda item: (-item[0], item[1]))
-    return moving[0][2]
+    moves.sort(key=lambda item: (-item[0], item[1]))
+    _, sector, opening, closing = moves[0]
+    return _SectorMove(sector=sector, opening=opening, closing=closing)
 
 
 def _exposure_clause(analysis: Analysis | None, rounding: Rounding) -> str:
-    """Name the risk and exposure moves, or say there were none.
+    """Name the risk and exposure moves, or say which were unchanged.
 
     ``Agent.md`` §4.9 requires the material exposure change in the paragraph; a
     reader should not have to diff two objects to find it. Every figure quoted
     is one the response already publishes, rounded to the two decimal places
     the sentence actually prints, so the clause cannot announce a move that its
-    own numbers contradict.
+    own numbers contradict - and "unchanged" is only ever said about a figure
+    that was actually computed. A volatility the response publishes as null is
+    absent, not steady.
     """
 
     if analysis is None:
         return ""
     clauses: list[str] = []
+    measured: list[str] = []
     volatility = analysis.metrics.values.get("volatility")
     if volatility is not None:
         before = _measured(volatility.pre, rounding.metric_decimals)
         after = _measured(volatility.post, rounding.metric_decimals)
         if before is not None and after is not None:
+            measured.append("derived annual volatility")
             opening = _percent(before, _PERCENT_DECIMALS)
             closing = _percent(after, _PERCENT_DECIMALS)
             if opening != closing:
@@ -462,19 +481,21 @@ def _exposure_clause(analysis: Analysis | None, rounding: Rounding) -> str:
                     f"derived annual volatility {direction} from "
                     f"{opening:.2f}% to {closing:.2f}%"
                 )
+    if analysis.sectors.rows:
+        measured.append("the sector mix")
     sector = _largest_sector_move(analysis.sectors.rows, rounding.weight_decimals)
     if sector is not None:
-        asserting = _measured(sector.pre, rounding.weight_decimals)
-        resulting = _measured(sector.post, rounding.weight_decimals)
         clauses.append(
             f"the largest sector move is {sector.sector} from "
-            f"{_percent(asserting, _PERCENT_DECIMALS):.2f}% to "
-            f"{_percent(resulting, _PERCENT_DECIMALS):.2f}% of value"
+            f"{sector.opening:.2f}% to {sector.closing:.2f}% of value"
         )
     if not clauses:
+        if not measured:
+            return ""
         return (
-            " After rounding, derived volatility and the sector mix are "
-            "unchanged at the published precision."
+            f" After rounding, {' and '.join(measured)} "
+            f"{'is' if len(measured) == 1 else 'are'} unchanged at the "
+            "published precision."
         )
     if len(clauses) == 1:
         return f" After rounding, {clauses[0]}."

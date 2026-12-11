@@ -85,3 +85,18 @@ def test_a_measured_statistic_rounds_half_even() -> None:
 def test_a_measured_statistic_keeps_its_sign() -> None:
     # A negative exposure or drawdown must not be pulled toward zero.
     assert round_measured(-0.1234567, 6) == -0.123457
+
+
+def test_a_large_exponent_is_quantised_rather_than_refused() -> None:
+    # Quantising 1e303 to six places produces 310 digits, more than the default
+    # 28-digit decimal context, which raises InvalidOperation instead of
+    # returning the number.
+    assert round_measured(1e303, 6) == 1e303
+
+
+def test_a_non_finite_statistic_is_passed_through_unrounded() -> None:
+    # This helper does not invent a number where there is none: a caller that
+    # must not publish an infinity screens it out before printing, and the
+    # response schema refuses one at serialisation if a caller forgets.
+    assert round_measured(float("inf"), 6) == float("inf")
+    assert round_measured(float("nan"), 6) != round_measured(float("nan"), 6)

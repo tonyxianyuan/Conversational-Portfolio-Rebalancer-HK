@@ -331,7 +331,7 @@
           "allOf": [{"$ref": "#/$defs/nullableNumber"}]
         },
         "trade_to_adv_ratio": {
-          "description": "The shares of this ticker in the plan, both sides summed, divided by average_daily_volume_20d: a decimal fraction of one day's volume (0.25 is a quarter of a day), never a percentage. Reported at the configured metric precision, and that same rounded value is what the flag was decided on. Null when no usable volume was supplied.",
+          "description": "The shares of this ticker in the plan, both sides summed, divided by average_daily_volume_20d: a decimal fraction of one day's volume (0.25 is a quarter of a day), never a percentage. Reported at the configured metric precision, and that same rounded value is what the flag was decided on. Null when no usable volume was supplied, and also when the ratio is too large to state: the flag is still decided, so a THIN flag with a null ratio means the trade is far above the cutoff.",
           "allOf": [{"$ref": "#/$defs/nullableNumber"}]
         },
         "reason": {"type": "string", "minLength": 1}

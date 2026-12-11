@@ -65,15 +65,16 @@ def _sector(name: str, pre: float, post: float) -> SectorRow:
 
 def _analysis(
     *,
-    volatility: tuple[float, float] | None = (0.12, 0.14),
+    volatility: tuple[float | None, float | None] | None = (0.12, 0.14),
     sectors: tuple[SectorRow, ...] = (),
 ) -> Analysis:
     values = {}
     if volatility is not None:
+        pre, post = volatility
         values["volatility"] = MetricComparison(
-            pre=volatility[0],
-            post=volatility[1],
-            delta=volatility[1] - volatility[0],
+            pre=pre,
+            post=post,
+            delta=None if pre is None or post is None else post - pre,
             unit="DECIMAL",
             method="a method",
         )
@@ -164,6 +165,38 @@ def test_a_move_too_small_to_print_is_not_announced() -> None:
     assert "unchanged at the published precision" in text
 
 
+def test_a_volatility_the_response_withholds_is_not_called_unchanged() -> None:
+    # A missing covariance publishes volatility as null beside a warning. Calling
+    # that "unchanged" would tell the client the risk held steady when the
+    # response says nothing was measured at all.
+    text = _ok_rationale(
+        (),
+        _report(),
+        analysis=_analysis(volatility=(None, None)),
+        rounding=ROUNDING,
+    )
+
+    assert "unchanged" not in text
+    assert "volatility" not in text
+
+
+def test_only_the_measured_column_is_named_as_unchanged() -> None:
+    # Sectors were measured and did not move; volatility was not measured. The
+    # sentence names the sector mix alone.
+    text = _ok_rationale(
+        (),
+        _report(),
+        analysis=_analysis(
+            volatility=(None, None),
+            sectors=(_sector("Financials", 0.4, 0.4),),
+        ),
+        rounding=ROUNDING,
+    )
+
+    assert "the sector mix is unchanged" in text
+    assert "volatility" not in text
+
+
 def test_a_sector_that_does_not_print_a_move_is_not_named() -> None:
     # Same trap on the sector side: 0.390244 to 0.390203 is 39.02% both times.
     text = _ok_rationale(
@@ -178,6 +211,26 @@ def test_a_sector_that_does_not_print_a_move_is_not_named() -> None:
 
     assert "largest sector move" not in text
     assert "unchanged at the published precision" in text
+
+
+def test_a_tie_after_printing_goes_to_the_first_sector_by_name() -> None:
+    # 0.1001 to 0.1203 and 0.0 to 0.0202 are both a 2.02-point move once
+    # printed; ranking the raw weights would pick Zeta while the sentence showed
+    # two equal moves.
+    text = _ok_rationale(
+        (),
+        _report(),
+        analysis=_analysis(
+            volatility=None,
+            sectors=(
+                _sector("Zeta", 0.0, 0.0202),
+                _sector("Alpha", 0.1001, 0.1203),
+            ),
+        ),
+        rounding=ROUNDING,
+    )
+
+    assert "the largest sector move is Alpha" in text
 
 
 def test_the_largest_sector_move_is_the_largest_after_printing() -> None:
