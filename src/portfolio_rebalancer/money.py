@@ -28,7 +28,7 @@ Rounding is explicit here rather than implicit at output, so callers cannot
 "round later" and silently accumulate a different result.
 """
 
-from decimal import ROUND_HALF_EVEN, ROUND_HALF_UP, Decimal
+from decimal import ROUND_HALF_EVEN, ROUND_HALF_UP, Decimal, getcontext, localcontext
 
 
 def to_decimal(value: float | int | str) -> Decimal:
@@ -51,7 +51,22 @@ def _quantize(
 ) -> Decimal:
     if decimals < 0:
         raise ValueError(f"{field} decimals must be non-negative")
-    return value.quantize(Decimal(1).scaleb(-decimals), rounding=rounding)
+    if not value.is_finite():
+        # quantize would hand the caller a NaN or an infinity either way, and
+        # reading the exponent of a non-finite value is not meaningful. The
+        # callers that must not publish one screen for it themselves.
+        return value
+    exponent = int(value.as_tuple().exponent)
+    # A value with a large positive exponent needs more digits than the default
+    # 28-digit context has: quantising 1e303 to six places produces 310 digits,
+    # and the default context raises InvalidOperation rather than returning it.
+    # The width below is the result's own digit count, so the operation is as
+    # exact as the value allows and only ever widens.
+    width = len(value.as_tuple().digits) + max(0, exponent + decimals) + 2
+    target = Decimal(1).scaleb(-decimals)
+    with localcontext() as context:
+        context.prec = max(getcontext().prec, width)
+        return value.quantize(target, rounding=rounding)
 
 
 def round_money(amount: Decimal, decimals: int) -> Decimal:

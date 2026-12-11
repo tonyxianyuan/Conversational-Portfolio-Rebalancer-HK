@@ -28,6 +28,10 @@ from portfolio_rebalancer.verification import Check, ComplianceReport
 _SCHEMA_BUNDLE = files("portfolio_rebalancer.schemas")
 RESPONSE_SCHEMA_NAME = "rebalancing_response.schema.json"
 
+# The rationale prints percentages to two decimal places, so that is also the
+# precision at which it decides whether anything moved.
+_PERCENT_DECIMALS = 2
+
 
 class ResponseValidationError(ValueError):
     """Raised when an internally assembled response violates its contract.
@@ -393,22 +397,22 @@ def build_ok_response(
     return response
 
 
-def _percent(value: float | None) -> str:
-    """Render a published decimal as a percentage for the prose.
+def _percent(value: float | None, decimals: int) -> float:
+    """Round a published decimal to a percentage at ``decimals`` places.
 
-    The figure comes from an already-rounded statistic, so this only chooses
-    how to write it: the response's numeric fields keep their ``DECIMAL`` unit
-    and nothing is recomputed here.
+    The prose prints percentages, so it has to decide "did this move?" at the
+    precision it prints. Testing the 6-decimal decimal against the 2-decimal
+    sentence produced clauses like "volatility rises from 12.16% to 12.16%".
     """
 
-    return "unknown" if value is None else f"{value * 100:.2f}%"
+    return round_measured(value * 100.0, decimals) if value is not None else 0.0
 
 
 def _largest_sector_move(
     rows: Sequence[SectorRow],
     decimals: int,
 ) -> SectorRow | None:
-    """The sector whose rounded weight moved most, or ``None`` if none moved.
+    """The sector whose printed percentage moved most, or ``None`` if none did.
 
     Ties go to the alphabetically first sector, so the same book always yields
     the same sentence.
@@ -416,10 +420,16 @@ def _largest_sector_move(
 
     moving: list[tuple[float, str, SectorRow]] = []
     for row in rows:
-        delta = _measured(row.delta, decimals)
-        if delta is None or delta == 0.0:
+        before = _measured(row.pre, decimals)
+        after = _measured(row.post, decimals)
+        if before is None or after is None:
             continue
-        moving.append((abs(delta), row.sector, row))
+        move = _percent(after, _PERCENT_DECIMALS) - _percent(
+            before, _PERCENT_DECIMALS
+        )
+        if move == 0.0:
+            continue
+        moving.append((abs(move), row.sector, row))
     if not moving:
         return None
     moving.sort(key=lambda item: (-item[0], item[1]))
@@ -431,8 +441,9 @@ def _exposure_clause(analysis: Analysis | None, rounding: Rounding) -> str:
 
     ``Agent.md`` §4.9 requires the material exposure change in the paragraph; a
     reader should not have to diff two objects to find it. Every figure quoted
-    is one the response already publishes, and a move that rounds away is not
-    reported as a move.
+    is one the response already publishes, rounded to the two decimal places
+    the sentence actually prints, so the clause cannot announce a move that its
+    own numbers contradict.
     """
 
     if analysis is None:
@@ -442,18 +453,23 @@ def _exposure_clause(analysis: Analysis | None, rounding: Rounding) -> str:
     if volatility is not None:
         before = _measured(volatility.pre, rounding.metric_decimals)
         after = _measured(volatility.post, rounding.metric_decimals)
-        if before is not None and after is not None and before != after:
-            direction = "rises" if after > before else "falls"
-            clauses.append(
-                f"derived annual volatility {direction} from "
-                f"{_percent(before)} to {_percent(after)}"
-            )
+        if before is not None and after is not None:
+            opening = _percent(before, _PERCENT_DECIMALS)
+            closing = _percent(after, _PERCENT_DECIMALS)
+            if opening != closing:
+                direction = "rises" if closing > opening else "falls"
+                clauses.append(
+                    f"derived annual volatility {direction} from "
+                    f"{opening:.2f}% to {closing:.2f}%"
+                )
     sector = _largest_sector_move(analysis.sectors.rows, rounding.weight_decimals)
     if sector is not None:
+        asserting = _measured(sector.pre, rounding.weight_decimals)
+        resulting = _measured(sector.post, rounding.weight_decimals)
         clauses.append(
             f"the largest sector move is {sector.sector} from "
-            f"{_percent(_measured(sector.pre, rounding.weight_decimals))} to "
-            f"{_percent(_measured(sector.post, rounding.weight_decimals))} of value"
+            f"{_percent(asserting, _PERCENT_DECIMALS):.2f}% to "
+            f"{_percent(resulting, _PERCENT_DECIMALS):.2f}% of value"
         )
     if not clauses:
         return (
@@ -487,15 +503,25 @@ def _ok_rationale(
             f"{trade.action} {trade.share_count} {trade.ticker}" for trade in trades
         )
         move = f"The rounded plan is to {gestures}"
+        # A SELL may clear the odd lot the position already carries, so the lot
+        # rule is not "every instruction is a whole number of board lots".
+        sizing = (
+            " Each side is sized in whole board lots, with a SELL also able to "
+            "clear the odd lot the position already carries, so every "
+            "instruction fits the position as closely as a legal lot allows, "
+            f"and the book stays inside all {len(report.checks)} stated limit(s) "
+            "after rounding, which the compliance check re-derives from the "
+            "rounded shares rather than from the continuous target."
+        )
     else:
         move = "No trade improves the post-trade book over the current holdings"
+        sizing = (
+            f" The book stays inside all {len(report.checks)} stated limit(s) "
+            "after rounding, which the compliance check re-derives from the "
+            "current holdings rather than from a target."
+        )
     return (
-        f"{stated}{move}. Each side is sized in whole board lots, with a SELL "
-        "also able to clear the odd lot the position already carries, so every "
-        "instruction fits the position as closely as a legal lot allows, and "
-        f"the book stays inside all {len(report.checks)} stated limit(s) after "
-        "rounding, which the compliance check re-derives from the rounded "
-        f"shares rather than from the continuous target."
+        f"{stated}{move}.{sizing}"
         f"{_exposure_clause(analysis, rounding)}"
         " These are decision support only: no order was sent and a human must "
         "review the list before acting on it. Hong Kong does not tax capital "

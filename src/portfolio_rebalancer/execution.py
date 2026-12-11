@@ -38,15 +38,18 @@ still run down partway through even with every sell worked first: a sale
 settles on its own schedule, not at the moment the instruction is described.
 
 The property that does hold, and the reason the order is still the useful one,
-is conditional and easy to check: given that every sell is a net credit, the
-running balance falls monotonically across the buy block, because each partial
-sum of the buy notional is at most the whole of it. So the low point of the
-sequence is the final cash balance, and a plan whose final cash is non-negative
-has no intermediate shortfall to reason about — provided the sells credit.
-Neither the credit nor the settlement timing is assumed; both are stated as
-inputs the reader can check against their own fee schedule.
+is conditional and easy to check. Given that every sell is a net credit, the
+sell block only raises the running balance and the buy block only lowers it,
+because each partial sum of the buy notional is at most the whole of it. So the
+low point of the sequence is the smaller of the opening balance and the final
+one - not the final balance by itself, which would be true only for a plan that
+spends back everything it raises. What the ordering buys is a bound: the plan
+is never short of the money it starts with, and never short of the money it
+finishes with. Neither the credit nor the settlement timing is assumed; both
+are stated as inputs the reader can check against their own fee schedule.
 """
 
+import math
 from collections.abc import Sequence
 from dataclasses import dataclass
 from decimal import Decimal
@@ -167,7 +170,11 @@ def _liquidity(
     average_daily_volume: float | None,
     metric_decimals: int,
 ) -> LiquidityFlag:
-    if average_daily_volume is None or average_daily_volume <= 0.0:
+    if (
+        average_daily_volume is None
+        or not math.isfinite(average_daily_volume)
+        or average_daily_volume <= 0.0
+    ):
         return LiquidityFlag(
             ticker=ticker,
             flag=UNKNOWN,
@@ -179,15 +186,31 @@ def _liquidity(
                 "the trade is not treated as liquid."
             ),
         )
-    # The test uses the figure the response publishes, not a more precise one,
-    # so a ratio printed as exactly the cutoff is graded as being at the cutoff.
-    ratio = round_measured(share_count / average_daily_volume, metric_decimals)
-    if ratio > THIN_TRADE_TO_ADV:
+    ratio = share_count / average_daily_volume
+    if not math.isfinite(ratio):
+        # The volume is positive but not enough to express the trade as a
+        # fraction of it without overflowing. The verdict is unambiguous, so it
+        # is stated; the figure is withheld rather than published as infinity.
         return LiquidityFlag(
             ticker=ticker,
             flag=THIN,
             average_daily_volume_20d=average_daily_volume,
-            trade_to_adv_ratio=ratio,
+            trade_to_adv_ratio=None,
+            reason=(
+                "The trade is far above the disclosed share of the 20-day "
+                "average daily volume, so working it in parts deserves "
+                "consideration; the ratio is too large to state."
+            ),
+        )
+    # The test uses the figure the response publishes, not a more precise one,
+    # so a ratio printed as exactly the cutoff is graded as being at the cutoff.
+    published = round_measured(ratio, metric_decimals)
+    if published > THIN_TRADE_TO_ADV:
+        return LiquidityFlag(
+            ticker=ticker,
+            flag=THIN,
+            average_daily_volume_20d=average_daily_volume,
+            trade_to_adv_ratio=published,
             reason=(
                 "The trade exceeds the disclosed share of the 20-day average "
                 "daily volume, so working it in parts deserves consideration."
@@ -197,7 +220,7 @@ def _liquidity(
         ticker=ticker,
         flag=NORMAL,
         average_daily_volume_20d=average_daily_volume,
-        trade_to_adv_ratio=ratio,
+        trade_to_adv_ratio=published,
         reason=(
             "The trade is within the disclosed share of the 20-day average "
             "daily volume."

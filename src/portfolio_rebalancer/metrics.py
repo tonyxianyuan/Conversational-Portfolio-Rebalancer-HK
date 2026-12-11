@@ -24,10 +24,11 @@ Annualisation                   the configured factor, with no implicit 252: the
                                 contract makes the factor mandatory because a
                                 daily figure multiplied by a guessed constant is
                                 a fabricated number (``Agent.md`` §5).
-Tolerance                       a weight at or below
-                                ``numerical_tolerances.weight_sum`` contributes
-                                nothing, so a rounding residue never turns a
-                                complete metric into an unavailable one.
+Tolerance                       not used here. A tolerance bounds a
+                                comparison; applying one to holdings would
+                                drop a real position and let a metric report
+                                itself complete over a book it only partly
+                                read, so every weight above zero counts.
 ==============================  =============================================
 
 Every function here is pure: it reads the two books and the supplied inputs and
@@ -97,7 +98,6 @@ class MetricInputs:
     covariance: NDArray[np.float64] | None
     benchmark: tuple[float, ...] | None
     risk_free_rate_annual: float
-    tolerance: float
     sectors: tuple[str, ...] = ()
     factor_scores: Mapping[str, tuple[float | None, ...]] = field(
         default_factory=dict
@@ -190,7 +190,6 @@ def build_inputs(state: NormalizedState, validated: ValidatedInputs) -> MetricIn
             for ticker in tickers
         ),
         risk_free_rate_annual=config.risk_free_rate_annual,
-        tolerance=config.numerical_tolerances.weight_sum,
         sectors=tuple(
             state.portfolio.universe.sector_by_ticker[ticker] for ticker in tickers
         ),
@@ -231,10 +230,11 @@ def _aligned_series(
 def _held(book: Book) -> list[tuple[int, float]]:
     """Return ``(index, weight)`` for every asset the book actually holds.
 
-    There is no materiality filter. Dropping a small holding would let a metric
-    report itself complete while a real position's data was missing, and the
-    weights here are shares times price over NAV, so a position of one share is
-    held at a weight far above any tolerance worth choosing.
+    There is no materiality filter, and none may be added. Dropping a small
+    holding would let a metric report itself complete while a real position's
+    data was missing, and it would also disagree with the compliance checks,
+    which count holdings by their rounded share counts and know nothing about
+    a tolerance. A position of one share is a holding.
     """
 
     return [
@@ -466,15 +466,17 @@ def _max_drawdown(book: Book, inputs: MetricInputs) -> Measurement:
 
 
 def _concentration(book: Book, inputs: MetricInputs) -> Measurement:
+    """Sum the five largest holding weights, counting every positive weight.
 
-    held = sorted(
-        (
-            weight
-            for weight in book.asset_weights
-            if weight > inputs.tolerance
-        ),
-        reverse=True,
-    )
+    ``inputs`` is part of the metric signature and is deliberately unused here.
+    A tolerance is a bound for comparing two numbers, and using one as a
+    materiality threshold would drop a real position: with six holdings of
+    0.40, 0.30, 0.20, 0.05, 0.03 and 0.02 and a 0.1 threshold, only three would
+    survive and this would report 0.90 while the ``MAX_TOP5_WEIGHT`` check,
+    which filters nothing, graded the same book at 0.98.
+    """
+
+    held = sorted((weight for _, weight in _held(book)), reverse=True)
     return Measurement(sum(held[:_TOP_HOLDINGS]))
 
 
@@ -793,8 +795,9 @@ def _factor_value(
             Diagnostic(
                 code=ErrorCode.MISSING_FACTOR_EXPOSURE,
                 message=(
-                    "market_data.assets: a factor score is missing for a held "
-                    f"asset, so the {name} exposure is unavailable"
+                    "market_data.assets: a factor score is missing for an "
+                    f"asset a book holds, so the {name} exposure is null for "
+                    "the book holding it"
                 ),
                 field_path="assets",
             ),

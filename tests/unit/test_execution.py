@@ -12,6 +12,7 @@ from pathlib import Path
 from typing import Any
 
 from portfolio_rebalancer.api import run_from_files
+from portfolio_rebalancer.codes import ErrorCode
 from portfolio_rebalancer.discrete import RoundedPortfolio, Trade
 from portfolio_rebalancer.execution import (
     LIMIT,
@@ -59,6 +60,34 @@ def _trade(ticker: str, shares: int, price: float, action: str) -> Trade:
         share_count=shares,
         notional_hkd=notional,
         percent_of_portfolio_delta=delta if action == "BUY" else -delta,
+    )
+
+
+def _with_volume(
+    documents: dict[str, Any],
+    ticker: str,
+    volume: float,
+) -> ValidatedInputs:
+    """Validate, then force one volume, to test the planner's own guards.
+
+    The document path cannot produce this: a NaN in the JSON is refused as
+    ``INVALID_JSON_DOCUMENT`` before validation succeeds. Reaching into the
+    validated inputs is the only way to ask what the planner does if a caller
+    hands it one anyway.
+    """
+
+    validated = _validated(documents)
+    assets = tuple(
+        asset.model_copy(update={"average_daily_volume_20d": volume})
+        if asset.ticker == ticker
+        else asset
+        for asset in validated.market_data.assets
+    )
+    return ValidatedInputs(
+        portfolio_state=validated.portfolio_state,
+        market_data=validated.market_data.model_copy(update={"assets": assets}),
+        user_objective=validated.user_objective,
+        calculation_config=validated.calculation_config,
     )
 
 
@@ -129,6 +158,70 @@ def test_a_zero_volume_is_unknown_too() -> None:
     plan = _plan((_trade("AAA", 500, 150.0, "BUY"),), documents)
 
     assert plan.liquidity_flags[0].flag == UNKNOWN
+
+
+def test_a_non_finite_volume_is_unknown_at_the_planner() -> None:
+    # A document carrying NaN is refused before it gets here (see the next
+    # test), so this is the planner's own contract rather than a path a caller
+    # reaches through the API: execution_plan takes ValidatedInputs, and a NaN
+    # volume slips past a "<= 0" test while making every ratio NaN.
+    plan = execution_plan(
+        _with_volume(_documents(), "AAA", float("nan")),
+        _rounded((_trade("AAA", 500, 150.0, "BUY"),)),
+    )
+
+    assert plan.liquidity_flags[0].flag == UNKNOWN
+    assert plan.liquidity_flags[0].trade_to_adv_ratio is None
+
+
+def test_a_nan_volume_in_a_document_is_refused_before_the_planner() -> None:
+    documents = _documents()
+    for asset in documents["market_data.json"]["assets"]:
+        if asset["ticker"] == "AAA":
+            asset["average_daily_volume_20d"] = float("nan")
+
+    result = validate_inputs(
+        portfolio_state=documents["portfolio_state.json"],
+        market_data=documents["market_data.json"],
+        user_objective=documents["user_objective.json"],
+        calculation_config=documents["calculation_config.json"],
+    )
+
+    assert isinstance(result, InputError)
+    assert result.errors[0].code is ErrorCode.INVALID_JSON_DOCUMENT
+
+
+def test_a_tiny_but_positive_volume_still_produces_a_publishable_ratio() -> None:
+    # 1000 shares against 1e-300 of a day's volume is 1e303 of it. The verdict
+    # is obvious; the figure must still be a number, because rounding a value
+    # with a large exponent is where a naive quantize raises instead.
+    documents = _documents()
+    for asset in documents["market_data.json"]["assets"]:
+        if asset["ticker"] == "AAA":
+            asset["average_daily_volume_20d"] = 1e-300
+
+    plan = _plan((_trade("AAA", 1000, 150.0, "BUY"),), documents)
+
+    flag = plan.liquidity_flags[0]
+    assert flag.flag == THIN
+    assert flag.trade_to_adv_ratio == 1e303
+
+
+def test_a_ratio_too_large_to_state_keeps_its_verdict() -> None:
+    # 1e-310 of a day's volume is positive but overflows the ratio. The trade is
+    # still far above the cutoff, so the flag stands and only the figure is
+    # withheld rather than published as infinity.
+    documents = _documents()
+    for asset in documents["market_data.json"]["assets"]:
+        if asset["ticker"] == "AAA":
+            asset["average_daily_volume_20d"] = 1e-310
+
+    plan = _plan((_trade("AAA", 1000, 150.0, "BUY"),), documents)
+
+    flag = plan.liquidity_flags[0]
+    assert flag.flag == THIN
+    assert flag.trade_to_adv_ratio is None
+    assert "too large to state" in flag.reason
 
 
 def test_a_trade_above_the_disclosed_share_of_volume_is_thin() -> None:

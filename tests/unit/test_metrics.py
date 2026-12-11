@@ -21,7 +21,6 @@ from portfolio_rebalancer.metrics import (
 # Two assets: annual volatilities 0.20 and 0.10, correlation 0.50.
 # cov = [[0.20*0.20, 0.50*0.20*0.10], [0.50*0.20*0.10, 0.10*0.10]]
 COVARIANCE = np.array([[0.04, 0.01], [0.01, 0.01]], dtype=np.float64)
-TOLERANCE = 1e-8
 ANNUALIZATION = 252
 # Three aligned periods. The portfolio return of each is 0.014, -0.016, 0.003
 # for a 60/40 book, which is the only arithmetic the series tests rely on.
@@ -43,7 +42,6 @@ def _inputs(
         covariance=covariance,
         benchmark=benchmark,
         risk_free_rate_annual=0.03,
-        tolerance=TOLERANCE,
         series=series,
         sortino_mar_annual=sortino_mar_annual,
         annualization_factor=ANNUALIZATION,
@@ -221,7 +219,6 @@ def _three_inputs(
         covariance=np.eye(3, dtype=np.float64) * 0.04,
         benchmark=benchmark,
         risk_free_rate_annual=0.03,
-        tolerance=TOLERANCE,
         sectors=SECTORS,
         factor_scores={"growth": growth},
     )
@@ -317,7 +314,6 @@ def test_concentration_sums_the_five_largest_holdings() -> None:
         covariance=np.eye(6, dtype=np.float64),
         benchmark=None,
         risk_free_rate_annual=0.0,
-        tolerance=TOLERANCE,
     )
     book = Book(tickers=inputs.tickers, asset_weights=weights, cash_weight=0.0)
 
@@ -337,6 +333,27 @@ def test_concentration_covers_the_invested_weight_when_there_are_few_holdings() 
 
     # Cash is not a holding: the three names sum to the whole invested weight.
     assert report.value("concentration_risk").pre == pytest.approx(0.8)
+
+
+def test_concentration_counts_small_holdings_as_holdings() -> None:
+    # Six names summing to the whole book. A materiality threshold of 0.1 would
+    # keep three and report 0.90, while the MAX_TOP5_WEIGHT check - which
+    # filters nothing - grades the same book at 0.98.
+    weights = (0.40, 0.30, 0.20, 0.05, 0.03, 0.02)
+    inputs = MetricInputs(
+        tickers=("A", "B", "C", "D", "E", "F"),
+        expected_returns=(0.1,) * 6,
+        betas=(1.0,) * 6,
+        covariance=np.eye(6, dtype=np.float64),
+        benchmark=None,
+        risk_free_rate_annual=0.0,
+    )
+    book = Book(tickers=inputs.tickers, asset_weights=weights, cash_weight=0.0)
+
+    report = compare(book, book, inputs)
+
+    # 0.40 + 0.30 + 0.20 + 0.05 + 0.03, leaving 0.02 out.
+    assert report.value("concentration_risk").pre == pytest.approx(0.98)
 
 
 def test_factor_exposure_is_the_weight_that_carries_the_factor() -> None:
@@ -382,20 +399,35 @@ def test_a_factor_exposure_counts_cash_as_zero_and_is_not_rescaled() -> None:
 
 
 def test_a_tiny_holding_without_a_score_still_makes_the_factor_unavailable() -> None:
-    # 0.01% of the book is a real holding. Thresholding on the invested weight
-    # would drop it and publish a figure that ignores part of the portfolio,
-    # which is the failure mode a missing-input warning is meant to prevent.
+    # One share in a billion of NAV is a real holding. Any threshold that
+    # dropped it would publish a figure that ignores part of the portfolio,
+    # which is exactly the failure a missing-input warning exists to prevent.
     report = factor_exposures(
-        _three_book((0.9999, 0.0001, 0.0)),
-        _three_book((0.9999, 0.0001, 0.0)),
+        _three_book((1.0 - 1e-9, 1e-9, 0.0)),
+        _three_book((1.0 - 1e-9, 1e-9, 0.0)),
         _three_inputs(growth=(0.8, None, -0.4)),
     )
 
     growth = report.row("growth")
     assert growth.pre is None
     assert growth.post is None
-    assert growth.coverage_pre == pytest.approx(0.9999)
+    assert growth.coverage_pre == pytest.approx(1.0 - 1e-9)
     assert any("growth" in item.message for item in report.diagnostics)
+
+
+def test_a_fully_cash_book_has_zero_exposure_not_a_missing_one() -> None:
+    # Nothing is held, so the weight carrying the factor is exactly zero and
+    # that is a true statement, not an absence. Coverage is zero for the same
+    # reason: no held weight carries a score because no weight is held.
+    cash = _three_book((0.0, 0.0, 0.0), cash=1.0)
+
+    report = factor_exposures(cash, cash, _three_inputs())
+
+    growth = report.row("growth")
+    assert growth.pre == 0.0
+    assert growth.post == 0.0
+    assert growth.coverage_pre == 0.0
+    assert not any("growth" in item.message for item in report.diagnostics)
 
 
 def test_partial_factor_coverage_reports_the_coverage_but_no_value() -> None:
