@@ -12,6 +12,7 @@ from jsonschema import Draft202012Validator, FormatChecker
 
 from portfolio_rebalancer.codes import ErrorCode
 from portfolio_rebalancer.discrete import Trade
+from portfolio_rebalancer.metrics import Analysis, FactorRow, MetricComparison
 from portfolio_rebalancer.models import ConstraintUnit, Diagnostic, Rounding
 from portfolio_rebalancer.relaxation import Relaxation, RelaxationProposal
 from portfolio_rebalancer.verification import Check, ComplianceReport
@@ -132,6 +133,44 @@ def _weight(value: Decimal, decimals: int) -> float:
     )
 
 
+def _measured(value: float | None, decimals: int) -> float | None:
+    """Render a computed number, half-even, keeping ``None`` as the answer.
+
+    The value arrives as a binary float from the risk arithmetic, so it is
+    converted through its shortest decimal form before quantising: a 0.062 that
+    prints as 0.062000000000000006 is the same number, and rounding the raw
+    float would turn representation noise into a published digit.
+    """
+
+    if value is None:
+        return None
+    quantised = Decimal(repr(value)).quantize(
+        Decimal(1).scaleb(-decimals), rounding=ROUND_HALF_EVEN
+    )
+    return float(quantised)
+
+
+def _metric_payload(block: MetricComparison, decimals: int) -> dict[str, object]:
+    return {
+        "pre": _measured(block.pre, decimals),
+        "post": _measured(block.post, decimals),
+        "delta": _measured(block.delta, decimals),
+        "unit": block.unit,
+        "method": block.method,
+    }
+
+
+def _factor_payload(row: FactorRow, decimals: int) -> dict[str, object]:
+    return {
+        "pre": _measured(row.pre, decimals),
+        "post": _measured(row.post, decimals),
+        "delta": _measured(row.delta, decimals),
+        "coverage_pre": _measured(row.coverage_pre, decimals),
+        "coverage_post": _measured(row.coverage_post, decimals),
+        "method": row.method,
+    }
+
+
 def _trade_payload(
     trade: Trade,
     money_decimals: int,
@@ -194,21 +233,23 @@ def build_ok_response(
     assumptions: Sequence[str],
     warnings: Sequence[Diagnostic],
     rounding: Rounding,
+    analysis: Analysis | None = None,
     note: str = "",
 ) -> dict[str, object]:
     """Assemble the ``OK`` envelope around the rounded, rechecked book.
 
-    Only the parts Phase 3 can produce are filled: the trade list and the
-    compliance check. Metrics, sector and factor exposures, the realised
-    gain/loss summary, and the execution notes stay ``null`` until Phase 4 and
-    Phase 5 supply them — an empty object there would claim an analysis nobody
-    performed. An ``OK`` status is refused unless every check passed, because a
-    proposal that is knowingly non-compliant is exactly what §4.6 forbids.
+    The trade list, the compliance check, and — when ``analysis`` is supplied —
+    the metrics, sector weights and factor exposures all describe the same
+    rounded book. An empty object is never published for a part that was not
+    computed: ``null`` says "not measured", while ``{}`` would claim an analysis
+    nobody performed. An ``OK`` status is refused unless every check passed,
+    because a proposal that is knowingly non-compliant is exactly what §4.6
+    forbids.
     """
 
     if not report.all_satisfied:
         raise ValueError("an OK response requires every constraint to have passed")
-    return {
+    response = {
         **_minimal_response(
             status="OK",
             data_timestamp=data_timestamp,
@@ -232,6 +273,32 @@ def build_ok_response(
             ],
         },
     }
+    if analysis is not None:
+        response["pre_post_metrics"] = {
+            name: _metric_payload(block, rounding.metric_decimals)
+            for name, block in analysis.metrics.values.items()
+        }
+        response["sector_exposures_pre_post"] = [
+            {
+                "sector": row.sector,
+                "pre": _measured(row.pre, rounding.weight_decimals),
+                "post": _measured(row.post, rounding.weight_decimals),
+                "benchmark": _measured(row.benchmark, rounding.weight_decimals),
+                "pre_delta_vs_benchmark": _measured(
+                    row.pre_delta_vs_benchmark, rounding.weight_decimals
+                ),
+                "post_delta_vs_benchmark": _measured(
+                    row.post_delta_vs_benchmark, rounding.weight_decimals
+                ),
+                "delta": _measured(row.delta, rounding.weight_decimals),
+            }
+            for row in analysis.sectors.rows
+        ]
+        response["factor_exposures"] = {
+            name: _factor_payload(row, rounding.weight_decimals)
+            for name, row in analysis.factors.rows.items()
+        }
+    return response
 
 
 def _ok_rationale(

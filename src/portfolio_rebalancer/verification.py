@@ -564,13 +564,13 @@ def _unknown(item: ParsedConstraint, reason: str) -> Check:
     )
 
 
-def verify(
+def _evaluated(
     state: NormalizedState,
     validated: ValidatedInputs,
     constraints: Sequence[ParsedConstraint],
     rounded: RoundedPortfolio,
-) -> ComplianceReport | PipelineFailure:
-    """Recheck every stated constraint from the rounded book (P3.3b)."""
+) -> tuple[PostTradeState, ComplianceReport] | PipelineFailure:
+    """Re-derive the rounded book and evaluate every stated constraint on it."""
 
     rebuilt = post_trade_state(validated, rounded)
     if isinstance(rebuilt, PipelineFailure):
@@ -623,7 +623,21 @@ def verify(
         _check(item, facts)
         for item in sorted(constraints, key=lambda item: canonical_id_key(item.id))
     )
-    return ComplianceReport(checks=checks)
+    return rebuilt, ComplianceReport(checks=checks)
+
+
+def verify(
+    state: NormalizedState,
+    validated: ValidatedInputs,
+    constraints: Sequence[ParsedConstraint],
+    rounded: RoundedPortfolio,
+) -> ComplianceReport | PipelineFailure:
+    """Recheck every stated constraint from the rounded book (P3.3b)."""
+
+    outcome = _evaluated(state, validated, constraints, rounded)
+    if isinstance(outcome, PipelineFailure):
+        return outcome
+    return outcome[1]
 
 
 # Limits whose tightening cannot change the answer. The continuous program has no
@@ -776,11 +790,17 @@ _MAX_REPAIRS = 1
 
 @dataclass(frozen=True)
 class VerifiedProposal:
-    """A rounded book that survived the recheck, with the cost of getting there."""
+    """A rounded book that survived the recheck, with the cost of getting there.
+
+    ``book`` is the re-derived post-trade state the checks read. It travels with
+    the verdict so Phase 4 measures exactly the book that was verified instead of
+    rebuilding it a second time and hoping the two agree.
+    """
 
     rounded: RoundedPortfolio
     report: ComplianceReport
     repairs: int
+    book: PostTradeState
 
 
 @dataclass(frozen=True)
@@ -829,9 +849,10 @@ def verify_with_repair(
     if isinstance(rounded, PipelineFailure):
         return rounded
 
-    report = verify(state, validated, stated, rounded)
-    if isinstance(report, PipelineFailure):
-        return report
+    evaluated = _evaluated(state, validated, stated, rounded)
+    if isinstance(evaluated, PipelineFailure):
+        return evaluated
+    book, report = evaluated
 
     spent = 0
     while not report.all_satisfied:
@@ -848,13 +869,15 @@ def verify_with_repair(
             # evidence of record; a second failure would only add noise.
             break
         asked, rounded, spent = tighter, retry, spent + 1
-        rechecked = verify(state, validated, stated, rounded)
+        rechecked = _evaluated(state, validated, stated, rounded)
         if isinstance(rechecked, PipelineFailure):
             return rechecked
-        report = rechecked
+        book, report = rechecked
 
     if report.all_satisfied:
-        return VerifiedProposal(rounded=rounded, report=report, repairs=spent)
+        return VerifiedProposal(
+            rounded=rounded, report=report, repairs=spent, book=book
+        )
     if report.failures:
         # The unknowns are carried after the failures rather than dropped: the
         # status is decided by §4.0 rule 2, but a reader is still owed the checks

@@ -23,9 +23,143 @@
       "rationale": "BUY 500 AAA shares for 75000.0 HKD, 36.59% of pre-trade portfolio value, as part of the lowest-deviation whole-lot plan that satisfies every stated limit."
     }
   ],
-  "pre_post_metrics": null,
-  "sector_exposures_pre_post": null,
-  "factor_exposures": null,
+  "pre_post_metrics": {
+    "expected_return": {
+      "pre": 0.055366,
+      "post": 0.068837,
+      "delta": 0.013471,
+      "unit": "DECIMAL",
+      "method": "Weighted sum of the supplied annual expected returns over the book's asset weights, with the cash leg earning nothing."
+    },
+    "volatility": {
+      "pre": 0.121592,
+      "post": 0.13864,
+      "delta": 0.017048,
+      "unit": "DECIMAL",
+      "method": "Square root of w' * covariance * w, using the supplied 90-day correlations and annual volatilities, already annual."
+    },
+    "sharpe_ratio": {
+      "pre": 0.208615,
+      "post": 0.280128,
+      "delta": 0.071513,
+      "unit": "RATIO",
+      "method": "(Expected return - risk-free rate) / volatility, with both inputs annual and the rate taken from the configuration."
+    },
+    "sortino_ratio": {
+      "pre": 9.987313,
+      "post": 5.456271,
+      "delta": -4.531042,
+      "unit": "RATIO",
+      "method": "(Expected return - the configured minimum acceptable return) / downside deviation, where downside deviation is the annualised root-mean-square of the periods that fell short of the acceptable return, over the aligned supplied series at the book's weights."
+    },
+    "max_drawdown_estimate": {
+      "pre": 0.000634,
+      "post": 0.001172,
+      "delta": 0.000538,
+      "unit": "DECIMAL",
+      "method": "Largest peak-to-trough decline of the fixed-weight equity curve compounded from the aligned supplied simple-return series, reported as a positive loss magnitude."
+    },
+    "tracking_error_vs_benchmark": {
+      "pre": 0.068075,
+      "post": 0.045309,
+      "delta": -0.022767,
+      "unit": "DECIMAL",
+      "method": "Square root of active' * covariance * active, where the active weights are the book's asset weights minus the benchmark weights."
+    },
+    "beta": {
+      "pre": 0.860976,
+      "post": 0.873888,
+      "delta": 0.012912,
+      "unit": "RATIO",
+      "method": "Weighted sum of the supplied asset betas, with the cash leg carrying zero beta."
+    },
+    "concentration_risk": {
+      "pre": 0.95122,
+      "post": 0.92759,
+      "delta": -0.023629,
+      "unit": "DECIMAL",
+      "method": "Sum of the weights of the five largest holdings, so a book spread over fewer than five names reports the whole invested weight."
+    }
+  },
+  "sector_exposures_pre_post": [
+    {
+      "sector": "Financials",
+      "pre": 0.390244,
+      "post": 0.0,
+      "benchmark": 0.25,
+      "pre_delta_vs_benchmark": 0.140244,
+      "post_delta_vs_benchmark": -0.25,
+      "delta": -0.390244
+    },
+    {
+      "sector": "Health Care",
+      "pre": 0.487805,
+      "post": 0.488205,
+      "benchmark": 0.35,
+      "pre_delta_vs_benchmark": 0.137805,
+      "post_delta_vs_benchmark": 0.138205,
+      "delta": 0.000401
+    },
+    {
+      "sector": "Technology",
+      "pre": 0.073171,
+      "post": 0.439385,
+      "benchmark": 0.4,
+      "pre_delta_vs_benchmark": -0.326829,
+      "post_delta_vs_benchmark": 0.039385,
+      "delta": 0.366214
+    }
+  ],
+  "factor_exposures": {
+    "growth": {
+      "pre": -0.205128,
+      "post": 0.273684,
+      "delta": 0.478812,
+      "coverage_pre": 0.95122,
+      "coverage_post": 0.92759,
+      "method": "Weighted average of the supplied scores over the covered asset weights, reported only when coverage includes every held asset."
+    },
+    "value": {
+      "pre": 0.612821,
+      "post": 0.173684,
+      "delta": -0.439136,
+      "coverage_pre": 0.95122,
+      "coverage_post": 0.92759,
+      "method": "Weighted average of the supplied scores over the covered asset weights, reported only when coverage includes every held asset."
+    },
+    "momentum": {
+      "pre": 0.048718,
+      "post": 0.289474,
+      "delta": 0.240756,
+      "coverage_pre": 0.95122,
+      "coverage_post": 0.92759,
+      "method": "Weighted average of the supplied scores over the covered asset weights, reported only when coverage includes every held asset."
+    },
+    "quality": {
+      "pre": 0.471795,
+      "post": 0.557895,
+      "delta": 0.0861,
+      "coverage_pre": 0.95122,
+      "coverage_post": 0.92759,
+      "method": "Weighted average of the supplied scores over the covered asset weights, reported only when coverage includes every held asset."
+    },
+    "low_volatility": {
+      "pre": 0.397436,
+      "post": 0.121053,
+      "delta": -0.276383,
+      "coverage_pre": 0.95122,
+      "coverage_post": 0.92759,
+      "method": "Weighted average of the supplied scores over the covered asset weights, reported only when coverage includes every held asset."
+    },
+    "size": {
+      "pre": 0.117949,
+      "post": 0.442105,
+      "delta": 0.324157,
+      "coverage_pre": 0.95122,
+      "coverage_post": 0.92759,
+      "method": "Weighted average of the supplied scores over the covered asset weights, reported only when coverage includes every held asset."
+    }
+  },
   "realized_gain_loss_summary": null,
   "constraint_compliance_check": {
     "all_satisfied": true,

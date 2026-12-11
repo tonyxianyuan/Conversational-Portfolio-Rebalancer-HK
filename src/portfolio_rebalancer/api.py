@@ -28,6 +28,12 @@ from portfolio_rebalancer.logging_config import (
     configure_logging,
     new_request_id,
 )
+from portfolio_rebalancer.metrics import (
+    analyse,
+    build_inputs,
+    post_trade_book,
+    pre_trade_book,
+)
 from portfolio_rebalancer.models import (
     CalculationConfig,
     Diagnostic,
@@ -464,17 +470,37 @@ def _propose(
         if outcome.repairs
         else ""
     )
+    analysis = analyse(
+        pre_trade_book(normalized.portfolio),
+        post_trade_book(outcome.book),
+        build_inputs(normalized, result),
+    )
     return serialize_response(
         build_ok_response(
             trades=outcome.rounded.trades,
             report=outcome.report,
             data_timestamp=data_timestamp,
             assumptions=(*assumptions,),
-            warnings=warnings,
+            warnings=_unique((*warnings, *analysis.diagnostics)),
             rounding=result.calculation_config.rounding,
+            analysis=analysis,
             note=repaired,
         )
     )
+
+
+def _unique(diagnostics: Sequence[Diagnostic]) -> tuple[Diagnostic, ...]:
+    """Keep one line per condition, so a shared absence is not reported twice."""
+
+    seen: set[tuple[str, str, str | None]] = set()
+    ordered: list[Diagnostic] = []
+    for item in diagnostics:
+        key = (item.code.value, item.message, item.field_path)
+        if key in seen:
+            continue
+        seen.add(key)
+        ordered.append(item)
+    return tuple(ordered)
 
 
 def _argument_parser() -> argparse.ArgumentParser:
