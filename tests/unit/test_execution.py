@@ -1,0 +1,191 @@
+"""Execution planning: funding order, liquidity evidence, and order types.
+
+The fixture trades CCC (900,000 shares of average daily volume) and AAA
+(2,500,000), so a 1000-share sale is 0.11% of a day and a 500-share purchase is
+0.02% — both comfortably inside the disclosed cutoff.
+"""
+
+import json
+from datetime import UTC, datetime
+from decimal import Decimal
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from portfolio_rebalancer.api import run_from_files
+from portfolio_rebalancer.discrete import RoundedPortfolio, Trade
+from portfolio_rebalancer.execution import (
+    LIMIT,
+    NORMAL,
+    THIN,
+    UNKNOWN,
+    execution_plan,
+)
+from portfolio_rebalancer.validation import InputError, ValidatedInputs, validate_inputs
+
+ROOT = Path(__file__).resolve().parents[2]
+EXAMPLES_DIR = ROOT / "examples" / "valid_minimal"
+INPUT_FILENAMES = (
+    "portfolio_state.json",
+    "market_data.json",
+    "user_objective.json",
+    "calculation_config.json",
+)
+
+
+def _documents() -> dict[str, Any]:
+    return {
+        name: json.loads((EXAMPLES_DIR / name).read_text(encoding="utf-8"))
+        for name in INPUT_FILENAMES
+    }
+
+
+def _validated(documents: dict[str, Any]) -> ValidatedInputs:
+    result = validate_inputs(
+        portfolio_state=documents["portfolio_state.json"],
+        market_data=documents["market_data.json"],
+        user_objective=documents["user_objective.json"],
+        calculation_config=documents["calculation_config.json"],
+    )
+    assert not isinstance(result, InputError), result
+    return result
+
+
+def _trade(ticker: str, shares: int, price: float, action: str) -> Trade:
+    notional = Decimal(str(price)) * shares
+    delta = notional / Decimal("205000")
+    return Trade(
+        ticker=ticker,
+        action=action,
+        share_count=shares,
+        notional_hkd=notional,
+        percent_of_portfolio_delta=delta if action == "BUY" else -delta,
+    )
+
+
+def _rounded(trades: tuple[Trade, ...]) -> RoundedPortfolio:
+    return RoundedPortfolio(
+        tickers=("AAA", "BBB", "CCC"),
+        shares=(100, 500, 1000),
+        cash_hkd=Decimal("10000"),
+        nav_hkd=Decimal("205000"),
+        fees_hkd=Decimal(0),
+        trades=trades,
+    )
+
+
+def _plan(
+    trades: tuple[Trade, ...],
+    documents: dict[str, Any] | None = None,
+) -> Any:
+    return execution_plan(_validated(documents or _documents()), _rounded(trades))
+
+
+def test_sells_precede_the_buys_they_fund() -> None:
+    plan = _plan(
+        (
+            _trade("AAA", 500, 150.0, "BUY"),
+            _trade("CCC", 1000, 80.0, "SELL"),
+            _trade("BBB", 100, 200.0, "BUY"),
+            _trade("AAA", 200, 150.0, "SELL"),
+        )
+    )
+
+    assert plan.order_sequence == ("SELL AAA", "SELL CCC", "BUY AAA", "BUY BBB")
+
+
+def test_a_ticker_appears_once_in_the_sequence() -> None:
+    plan = _plan(
+        (
+            _trade("AAA", 200, 150.0, "SELL"),
+            _trade("AAA", 500, 150.0, "BUY"),
+        )
+    )
+
+    assert plan.order_sequence == ("SELL AAA", "BUY AAA")
+    assert len(set(plan.order_sequence)) == len(plan.order_sequence)
+
+
+def test_a_missing_volume_is_unknown_rather_than_normal() -> None:
+    documents = _documents()
+    for asset in documents["market_data.json"]["assets"]:
+        if asset["ticker"] == "AAA":
+            asset.pop("average_daily_volume_20d")
+
+    plan = _plan((_trade("AAA", 500, 150.0, "BUY"),), documents)
+
+    flag = plan.liquidity_flags[0]
+    assert flag.flag == UNKNOWN
+    assert flag.average_daily_volume_20d is None
+    assert flag.trade_to_adv_ratio is None
+    assert "missing" in plan.orders[0].reason
+
+
+def test_a_zero_volume_is_unknown_too() -> None:
+    documents = _documents()
+    for asset in documents["market_data.json"]["assets"]:
+        if asset["ticker"] == "AAA":
+            asset["average_daily_volume_20d"] = 0
+
+    plan = _plan((_trade("AAA", 500, 150.0, "BUY"),), documents)
+
+    assert plan.liquidity_flags[0].flag == UNKNOWN
+
+
+def test_a_trade_above_the_disclosed_share_of_volume_is_thin() -> None:
+    # 300,000 shares against 900,000 of average daily volume is one third of a
+    # day, well above the disclosed 10% cutoff.
+    plan = _plan((_trade("CCC", 300_000, 80.0, "SELL"),))
+
+    flag = plan.liquidity_flags[0]
+    assert flag.flag == THIN
+    assert flag.trade_to_adv_ratio == pytest.approx(300_000 / 900_000)
+    assert "large relative" in plan.orders[0].reason
+
+
+def test_a_trade_below_the_cutoff_is_normal() -> None:
+    plan = _plan((_trade("CCC", 1000, 80.0, "SELL"),))
+
+    flag = plan.liquidity_flags[0]
+    assert flag.flag == NORMAL
+    assert flag.trade_to_adv_ratio == pytest.approx(1000 / 900_000)
+
+
+def test_every_recommendation_is_a_limit_order_without_a_price() -> None:
+    plan = _plan(
+        (
+            _trade("CCC", 1000, 80.0, "SELL"),
+            _trade("AAA", 500, 150.0, "BUY"),
+        )
+    )
+
+    assert {order.recommended_order_type for order in plan.orders} == {LIMIT}
+    assert [order.limit_price_hkd for order in plan.orders] == [None, None]
+    assert {order.ticker for order in plan.orders} == {"AAA", "CCC"}
+
+
+def test_human_review_and_the_disclaimer_are_always_present() -> None:
+    plan = _plan((_trade("CCC", 1000, 80.0, "SELL"),))
+
+    assert plan.human_review_required is True
+    assert "no order was sent" in plan.execution_disclaimer
+    assert "nothing" in plan.execution_disclaimer
+
+
+def test_the_response_publishes_the_plan() -> None:
+    response = json.loads(
+        run_from_files(
+            *[EXAMPLES_DIR / name for name in INPUT_FILENAMES],
+            now=datetime(2026, 11, 27, 21, 0, tzinfo=UTC),
+        )
+    )
+
+    notes = response["execution_notes"]
+    assert notes["order_sequence"] == ["SELL CCC", "BUY AAA"]
+    assert notes["human_review_required"] is True
+    assert {flag["flag"] for flag in notes["liquidity_flags"]} == {NORMAL}
+    assert all(order["limit_price_hkd"] is None for order in notes["orders"])
+    # The ratio is published at the configured metric precision, not at the full
+    # binary-float width.
+    assert notes["liquidity_flags"][0]["trade_to_adv_ratio"] == 0.001111

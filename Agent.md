@@ -301,6 +301,8 @@ A check that fails after rounding is not immediately a verdict. One bounded repa
 
 Use SELLs before dependent BUYs when proceeds fund purchases. Use `LIMIT` when prices are static, liquidity is thin/unknown, or market-order policy is absent. `MARKET` is permissible only under an explicit caller policy and sufficient liquidity evidence. A limit price is `null` unless an authorized pricing rule supplies it.
 
+This version implements the narrowest reading of that rule, because neither policy exists in `calculation_config`: every recommendation is `LIMIT`, every `limit_price_hkd` is `null`, and the reason states which of the three conditions applies. The liquidity cutoff is disclosed rather than implied — a trade whose `share_count` exceeds 10% of the supplied `average_daily_volume_20d` is `THIN`, one within the cutoff is `NORMAL`, and one with no usable volume (absent or zero) is `UNKNOWN`; absent volume is never read as liquid.
+
 ### 4.8 Relaxation Proposal
 
 For `INFEASIBLE`, `constraint_relaxation_proposal` contains:

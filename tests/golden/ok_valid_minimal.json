@@ -210,7 +210,44 @@
       }
     ]
   },
-  "execution_notes": null,
+  "execution_notes": {
+    "order_sequence": [
+      "SELL CCC",
+      "BUY AAA"
+    ],
+    "liquidity_flags": [
+      {
+        "ticker": "CCC",
+        "flag": "NORMAL",
+        "average_daily_volume_20d": 900000.0,
+        "trade_to_adv_ratio": 0.001111,
+        "reason": "The trade is within the disclosed share of the 20-day average daily volume."
+      },
+      {
+        "ticker": "AAA",
+        "flag": "NORMAL",
+        "average_daily_volume_20d": 2500000.0,
+        "trade_to_adv_ratio": 0.0002,
+        "reason": "The trade is within the disclosed share of the 20-day average daily volume."
+      }
+    ],
+    "orders": [
+      {
+        "ticker": "CCC",
+        "recommended_order_type": "LIMIT",
+        "limit_price_hkd": null,
+        "reason": "A limit order is recommended because the supplied prices are static and no caller policy authorises market orders."
+      },
+      {
+        "ticker": "AAA",
+        "recommended_order_type": "LIMIT",
+        "limit_price_hkd": null,
+        "reason": "A limit order is recommended because the supplied prices are static and no caller policy authorises market orders."
+      }
+    ],
+    "human_review_required": true,
+    "execution_disclaimer": "These are recommendations for human review: no order was sent, no broker was contacted, and nothing in this response executes a trade."
+  },
   "one_paragraph_rationale": "The rounded plan is to SELL 1000 CCC; BUY 500 AAA. Each instruction is a whole number of board lots, sizes the position as closely as a legal lot allows, and leaves the portfolio inside all 2 stated limit(s) after rounding, which the compliance check re-derives from the rounded shares rather than from the continuous target. These are decision support only: no order was sent and a human must review the list before acting on it. Hong Kong does not tax capital gains, so no tax amount is modelled, and no performance is promised.",
   "constraint_relaxation_proposal": null,
   "errors": null

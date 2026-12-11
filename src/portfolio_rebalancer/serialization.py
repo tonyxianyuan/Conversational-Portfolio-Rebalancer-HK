@@ -12,6 +12,7 @@ from jsonschema import Draft202012Validator, FormatChecker
 
 from portfolio_rebalancer.codes import ErrorCode
 from portfolio_rebalancer.discrete import Trade
+from portfolio_rebalancer.execution import ExecutionPlan
 from portfolio_rebalancer.gains import GainLossSummary, LotRelief
 from portfolio_rebalancer.metrics import Analysis, FactorRow, MetricComparison
 from portfolio_rebalancer.models import ConstraintUnit, Diagnostic, Rounding
@@ -204,6 +205,43 @@ def _gain_loss_payload(
     }
 
 
+def _execution_payload(
+    plan: ExecutionPlan,
+    money_decimals: int,
+    metric_decimals: int,
+) -> dict[str, object]:
+    return {
+        "order_sequence": list(plan.order_sequence),
+        "liquidity_flags": [
+            {
+                "ticker": flag.ticker,
+                "flag": flag.flag,
+                "average_daily_volume_20d": flag.average_daily_volume_20d,
+                "trade_to_adv_ratio": _measured(
+                    flag.trade_to_adv_ratio, metric_decimals
+                ),
+                "reason": flag.reason,
+            }
+            for flag in plan.liquidity_flags
+        ],
+        "orders": [
+            {
+                "ticker": order.ticker,
+                "recommended_order_type": order.recommended_order_type,
+                "limit_price_hkd": (
+                    None
+                    if order.limit_price_hkd is None
+                    else _money(order.limit_price_hkd, money_decimals)
+                ),
+                "reason": order.reason,
+            }
+            for order in plan.orders
+        ],
+        "human_review_required": plan.human_review_required,
+        "execution_disclaimer": plan.execution_disclaimer,
+    }
+
+
 def _trade_payload(
     trade: Trade,
     money_decimals: int,
@@ -268,6 +306,7 @@ def build_ok_response(
     rounding: Rounding,
     analysis: Analysis | None = None,
     gains: GainLossSummary | None = None,
+    execution: ExecutionPlan | None = None,
     note: str = "",
 ) -> dict[str, object]:
     """Assemble the ``OK`` envelope around the rounded, rechecked book.
@@ -335,6 +374,10 @@ def build_ok_response(
     if gains is not None:
         response["realized_gain_loss_summary"] = _gain_loss_payload(
             gains, rounding.money_decimals
+        )
+    if execution is not None:
+        response["execution_notes"] = _execution_payload(
+            execution, rounding.money_decimals, rounding.metric_decimals
         )
     return response
 

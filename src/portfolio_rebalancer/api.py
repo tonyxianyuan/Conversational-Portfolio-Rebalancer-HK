@@ -17,6 +17,7 @@ from portfolio_rebalancer.constraints import (
     parse_objective_text,
 )
 from portfolio_rebalancer.discrete import RoundedPortfolio, allocate
+from portfolio_rebalancer.execution import execution_plan
 from portfolio_rebalancer.feasibility import (
     FeasibilityContext,
     assess_feasibility,
@@ -486,6 +487,7 @@ def _propose(
             rounding=result.calculation_config.rounding,
             analysis=analysis,
             gains=realized_gain_loss(result, outcome.rounded),
+            execution=execution_plan(result, outcome.rounded),
             note=repaired,
         )
     )
