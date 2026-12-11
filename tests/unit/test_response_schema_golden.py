@@ -3,10 +3,10 @@
 Two different files answer two different questions. ``ok_valid_minimal.json`` is
 the live response for the shipped fixture and is pinned to the pipeline, so it
 moves whenever the pipeline does. ``documented_response_exemplar.json`` is the
-hand-written illustration of the full response form — metrics, exposures, gain
-and loss, execution notes — which no stage produces yet; the schema-shape tests
-read it because Phase 4 and Phase 5 have not filled those fields, and keeping it
-separately stops the schema tests from quietly becoming tests of the pipeline.
+hand-written illustration of the full response form: it is the only place where a
+shape the shipped fixture does not produce — a complete relaxation proposal, an
+order list with a price — can be exercised against the schema, and keeping it
+separate stops the schema tests from quietly becoming tests of the pipeline.
 """
 
 import json
