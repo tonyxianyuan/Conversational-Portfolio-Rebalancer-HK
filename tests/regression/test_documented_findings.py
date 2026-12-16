@@ -1,6 +1,8 @@
-"""Named regression tests for every finding recorded in ``Plan.md`` section 7.
+"""Named regression tests for every closed historical finding ID (R/G/X/Y/Z/A).
 
-Each test carries the item ID it guards. They are deliberately small: each one
+The IDs are self-contained; the behaviour they pin lives in the versioned
+contract and in this test suite, not in any untracked planning file. Each test
+carries the item ID it guards. They are deliberately small: each one
 re-asserts the corrected behaviour through the narrowest public surface that
 proves the fix is still in place, so a later refactor that reopens an item
 fails a test named after it.

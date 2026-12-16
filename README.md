@@ -94,9 +94,9 @@ outcomes:
   A solver-proven conflict the analytic checks cannot locate names every numeric
   limit as a candidate and likewise proposes no value.
 - **Illustrative examples:** the synthetic fixtures are documentation aids.
-  `tests/golden/documented_response_exemplar.json` is a hand-written
-  illustrative response, not the output of a live run; live outcomes are pinned
-  from actual responses by the test suite.
+  A hand-written illustrative response exists only in the repository's
+  development tests and is not shipped in the wheel or source distribution;
+  live outcomes are pinned from actual responses by the test suite.
 
 ## Development
 

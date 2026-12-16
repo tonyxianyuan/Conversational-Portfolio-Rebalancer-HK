@@ -274,3 +274,20 @@ def test_exception_mapping_keeps_the_normalization_warnings(
         "REPORTED_WEIGHT_MISMATCH"
     ]
     assert response["proposed_trades"] == []
+
+
+def test_exception_after_analysis_keeps_its_warnings(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    documents = _documents("valid_minimal")
+    del documents["market_data.json"]["return_series"]
+
+    def boom(*args: object, **kwargs: object) -> object:
+        raise ValueError("boom")
+
+    monkeypatch.setattr(pipeline_module, "execution_plan", boom)
+    response = _run_documents(documents)
+
+    assert response["status"] == "OUTPUT_VALIDATION_FAILED"
+    codes = {warning["code"] for warning in response["warnings"]}
+    assert "MISSING_RETURN_SERIES" in codes

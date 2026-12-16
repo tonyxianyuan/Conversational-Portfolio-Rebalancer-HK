@@ -67,7 +67,9 @@ def test_readme_known_limitations_cover_every_disclosed_residual() -> None:
         "no tax estimate is modelled",
     ):
         assert phrase in text
-    assert "tests/golden/documented_response_exemplar.json" in text
+    assert "hand-written illustrative response" in text
+    assert "not shipped in the wheel or source distribution" in text
+    assert "tests/golden" not in text
 
 
 def test_architecture_matches_the_implemented_module_boundaries() -> None:

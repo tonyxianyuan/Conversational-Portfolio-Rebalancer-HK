@@ -537,6 +537,7 @@ def _run_validated(
         data_timestamp=timestamp,
         assumptions=(*cost_assumptions, *normalized.assumptions),
         warnings=normalized.warnings,
+        warnings_sink=warnings_sink,
         objective=objective,
         request_id=request_id,
     )
@@ -597,6 +598,7 @@ def _propose(
     data_timestamp: datetime | None,
     assumptions: Sequence[str],
     warnings: Sequence[Diagnostic],
+    warnings_sink: list[Diagnostic],
     objective: ObjectiveType,
     request_id: str,
 ) -> dict[str, object]:
@@ -695,7 +697,9 @@ def _propose(
         post_trade_book(outcome.book),
         build_inputs(normalized, result),
     )
+    warnings_sink.extend(analysis.diagnostics)
     gains = realized_gain_loss(result, outcome.rounded)
+    warnings_sink.extend(gains.warnings)
     execution = execution_plan(result, outcome.rounded)
     all_warnings = canonical_diagnostics(
         (*warnings, *analysis.diagnostics, *gains.warnings)
