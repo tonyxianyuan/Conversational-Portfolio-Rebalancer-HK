@@ -282,7 +282,7 @@ No `estimated_tax_*` field is produced and no tax amount is reported as zero. `c
 
 ### 4.6 Constraint Compliance
 
-`constraint_compliance_check` contains `all_satisfied`, `rechecked_after_rounding`, and `checks`. Every user-stated constraint has one check:
+`constraint_compliance_check` contains `all_satisfied`, `rechecked_after_rounding`, and `checks`. Every user-stated constraint has one check; a request that states no hard constraints publishes `checks: []` with `all_satisfied: true` (vacuously), and its rationale says no limit was evaluated rather than claiming a limit was met:
 
 - `constraint_id`, `description`, and `result` (`PASS`, `FAIL`, or `UNKNOWN`).
 - `post_trade_value`, `limit`, `buffer`, and `unit`; non-numeric constraints use `null` numeric fields.

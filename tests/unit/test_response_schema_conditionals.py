@@ -118,10 +118,10 @@ def test_ok_with_unrechecked_compliance_is_rejected() -> None:
     assert _errors(response)
 
 
-def test_ok_without_a_check_is_rejected() -> None:
+def test_ok_without_a_stated_constraint_may_publish_no_checks() -> None:
     response = _ok()
     response["constraint_compliance_check"]["checks"] = []
-    assert _errors(response)
+    assert not _errors(response)
 
 
 def test_ok_without_human_review_is_rejected() -> None:

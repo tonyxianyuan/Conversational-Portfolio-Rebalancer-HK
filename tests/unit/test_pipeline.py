@@ -4,7 +4,7 @@ import copy
 import json
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 import pytest
 
@@ -89,3 +89,32 @@ def test_a_mutated_objective_does_not_mutate_the_fixture() -> None:
     )
 
     assert documents == original
+
+
+def test_an_objective_without_hard_constraints_publishes_an_ok_with_no_checks() -> None:
+    documents = _documents("valid_minimal")
+    documents["user_objective.json"]["text"] = "Maximize the Sharpe ratio."
+    documents["user_objective.json"]["structured_constraints"] = []
+    response = cast(
+        dict[str, Any],
+        run_pipeline(
+            portfolio_state=documents["portfolio_state.json"],
+            market_data=documents["market_data.json"],
+            user_objective=documents["user_objective.json"],
+            calculation_config=documents["calculation_config.json"],
+            now=NOW,
+        ),
+    )
+
+    assert response["status"] == "OK"
+    assert response["errors"] is None
+    compliance = response["constraint_compliance_check"]
+    assert compliance["all_satisfied"] is True
+    assert compliance["rechecked_after_rounding"] is True
+    assert compliance["checks"] == []
+    assert response["proposed_trades"], "the unconstrained plan still trades"
+    rationales = [trade["rationale"] for trade in response["proposed_trades"]]
+    assert all("no hard constraints were stated" in text for text in rationales)
+    assert all("satisfies every stated limit" not in text for text in rationales)
+    assert "no hard constraints were stated" in response["one_paragraph_rationale"]
+    assert "no limit was evaluated" in response["one_paragraph_rationale"]

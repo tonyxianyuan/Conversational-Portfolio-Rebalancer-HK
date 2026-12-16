@@ -98,8 +98,7 @@
             "type": "object",
             "properties": {
               "all_satisfied": {"const": true},
-              "rechecked_after_rounding": {"const": true},
-              "checks": {"minItems": 1}
+              "rechecked_after_rounding": {"const": true}
             }
           },
           "execution_notes": {

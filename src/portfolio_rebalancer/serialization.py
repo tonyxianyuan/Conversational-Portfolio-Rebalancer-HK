@@ -257,10 +257,19 @@ def _trade_payload(
     trade: Trade,
     money_decimals: int,
     weight_decimals: int,
+    *,
+    has_checks: bool,
 ) -> dict[str, object]:
     amount = _money(trade.notional_hkd, money_decimals)
     share = (abs(trade.percent_of_portfolio_delta) * 100).quantize(
         Decimal("0.01"), rounding=ROUND_HALF_EVEN
+    )
+    closing = (
+        "lowest-deviation plan that fits the legal lot sizes and satisfies "
+        "every stated limit."
+        if has_checks
+        else "lowest-deviation plan that fits the legal lot sizes; no hard "
+        "constraints were stated."
     )
     return {
         "ticker": trade.ticker,
@@ -273,8 +282,7 @@ def _trade_payload(
         "rationale": (
             f"{trade.action} {trade.share_count} {trade.ticker} shares for "
             f"{amount} HKD, {share}% of pre-trade portfolio value, as part of the "
-            "lowest-deviation plan that fits the legal lot sizes and satisfies "
-            "every stated limit."
+            f"{closing}"
         ),
     }
 
@@ -359,7 +367,12 @@ def build_ok_response(
             + note,
         ),
         "proposed_trades": [
-            _trade_payload(trade, rounding.money_decimals, rounding.weight_decimals)
+            _trade_payload(
+                trade,
+                rounding.money_decimals,
+                rounding.weight_decimals,
+                has_checks=bool(report.checks),
+            )
             for trade in trades
         ],
         "pre_post_metrics": {
@@ -533,23 +546,39 @@ def _ok_rationale(
             f"{trade.action} {trade.share_count} {trade.ticker}" for trade in trades
         )
         move = f"The rounded plan is to {gestures}"
-        # A SELL may clear the odd lot the position already carries, so the lot
-        # rule is not "every instruction is a whole number of board lots".
-        sizing = (
-            " Each side is sized in whole board lots, with a SELL also able to "
-            "clear the odd lot the position already carries, so every "
-            "instruction fits the position as closely as a legal lot allows, "
-            f"and the book stays inside all {len(report.checks)} stated limit(s) "
-            "after rounding, which the compliance check re-derives from the "
-            "rounded shares rather than from the continuous target."
-        )
+        if report.checks:
+            # A SELL may clear the odd lot the position already carries, so the
+            # lot rule is not "every instruction is a whole number of board lots".
+            sizing = (
+                " Each side is sized in whole board lots, with a SELL also able to "
+                "clear the odd lot the position already carries, so every "
+                "instruction fits the position as closely as a legal lot allows, "
+                f"and the book stays inside all {len(report.checks)} stated "
+                "limit(s) after rounding, which the compliance check re-derives "
+                "from the rounded shares rather than from the continuous target."
+            )
+        else:
+            sizing = (
+                " Each side is sized in whole board lots, with a SELL also able to "
+                "clear the odd lot the position already carries, so every "
+                "instruction fits the position as closely as a legal lot allows; "
+                "no hard constraints were stated, so no limit was evaluated and "
+                "the rounded book is re-derived from its shares before the "
+                "proposal is issued."
+            )
     else:
         move = "No trade improves the post-trade book over the current holdings"
-        sizing = (
-            f" The book stays inside all {len(report.checks)} stated limit(s) "
-            "after rounding, which the compliance check re-derives from the "
-            "current holdings rather than from a target."
-        )
+        if report.checks:
+            sizing = (
+                f" The book stays inside all {len(report.checks)} stated limit(s) "
+                "after rounding, which the compliance check re-derives from the "
+                "current holdings rather than from a target."
+            )
+        else:
+            sizing = (
+                " No hard constraints were stated, so no limit was evaluated and "
+                "the current holdings are re-derived from their shares."
+            )
     return (
         f"{stated}{move}.{sizing}"
         f"{_exposure_clause(analysis, rounding)}"
