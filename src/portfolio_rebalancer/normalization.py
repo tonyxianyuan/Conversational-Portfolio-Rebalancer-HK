@@ -34,6 +34,9 @@ from decimal import Decimal
 
 from portfolio_rebalancer.codes import ErrorCode
 from portfolio_rebalancer.models import (
+    BETA_MAX,
+    BETA_MIN,
+    Asset,
     Benchmark,
     CorrelationMatrix90d,
     Diagnostic,
@@ -499,12 +502,35 @@ def resolve_risk_inputs(
     if omitted_betas > 0:
         assert statistics.betas is not None
         beta_by_ticker = dict(zip(tickers, statistics.betas, strict=True))
-        updates["assets"] = [
-            asset
-            if asset.beta is not None
-            else asset.model_copy(update={"beta": beta_by_ticker[asset.ticker]})
-            for asset in market.assets
-        ]
+        resolved_assets: list[Asset] = []
+        for asset in market.assets:
+            if asset.beta is not None:
+                resolved_assets.append(asset)
+                continue
+            derived_beta = beta_by_ticker[asset.ticker]
+            if not BETA_MIN <= derived_beta <= BETA_MAX:
+                # ``model_copy`` skips field validation, so the contract bound
+                # is enforced here for a derived value; it is never clipped.
+                return PipelineFailure(
+                    status="DATA_INSUFFICIENT",
+                    diagnostics=(
+                        Diagnostic(
+                            code=ErrorCode.MISSING_RETURN_SERIES,
+                            message=(
+                                "market_data.return_series: a beta derived "
+                                f"from the {statistics.complete_rows} complete "
+                                "rows falls outside the contract range "
+                                f"[{BETA_MIN:g}, {BETA_MAX:g}]; supply that "
+                                "beta explicitly or a longer return series"
+                            ),
+                            field_path="return_series",
+                        ),
+                    ),
+                )
+            resolved_assets.append(
+                asset.model_copy(update={"beta": derived_beta})
+            )
+        updates["assets"] = resolved_assets
         assumptions.append(
             _derived_beta_assumption(omitted_betas, statistics.complete_rows)
         )

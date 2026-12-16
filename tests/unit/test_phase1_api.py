@@ -323,8 +323,11 @@ def test_zero_cost_assumption_is_recorded_when_costs_are_absent(
 
     _assert_valid_response(response)
     assert (
-        "Transaction costs are assumed to be zero because no cost "
-        "configuration was supplied." in response["assumptions"]
+        response["assumptions"].count(
+            "Transaction costs are assumed to be zero because no cost "
+            "configuration was supplied."
+        )
+        == 1
     )
 
 

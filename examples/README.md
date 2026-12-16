@@ -26,9 +26,10 @@ Rules that apply to all four files:
 - `portfolio_state.json` and `market_data.json` must carry
   `"schema_version": "1.0.0"`.
 - Tickers are compared exactly as supplied: uppercase letters, digits, `.` and
-  `-`, 1–20 characters. `0700` and `700` are different listings, and `A` and
-  `a` are not the same ticker. Use one spelling everywhere — assets,
-  positions, benchmark weights, return rows, and constraint targets.
+  `-`, 1–20 characters. Lowercase letters are rejected by the schema rather
+  than folded to uppercase, and `0700` and `700` are different listings. Use
+  one spelling everywhere — assets, positions, benchmark weights, return rows,
+  and constraint targets.
 - Timestamps are RFC 3339 instants such as `2026-11-27T21:00:00Z`. The
   response's `data_timestamp` is the earlier of `portfolio_state.as_of` and
   `market_data.as_of`; their absolute difference may not exceed
@@ -60,11 +61,12 @@ see.
 Optional per-asset fields are omitted (or `null` where the schema allows it)
 rather than guessed when unavailable:
 
-- `beta`: risk input (below); omit it, do not write `null`.
+- `beta`: risk input (below), within [-10, 10]; omit it, do not write `null`.
 - `expected_return_annual`, `volatility_annual`: annual decimal fractions, for
-  example `0.09` for 9% and `0.22` for 22% (volatility > 0). These are never
-  derived from the return series; supply them when the objective needs them.
-- `average_daily_volume_20d` (shares per day, ≥ 0) and `spread_bps` (≥ 0):
+  example `0.09` for 9% and `0.22` for 22%, within [-1, 1] and (0, 5]
+  respectively. These are never derived from the return series; supply them
+  when the objective needs them.
+- `average_daily_volume_20d` (shares per day, ≥ 0) and `spread_bps` (0–1000):
   optional liquidity context. Absent volume is flagged `UNKNOWN`, never treated
   as liquid.
 - `factor_exposures`: the six keys `growth`, `value`, `momentum`, `quality`,
@@ -79,7 +81,10 @@ supplied value always wins.
    (must name exactly the universe — no asset missing, none extra; order is
    free) and `values` (square symmetric matrix, unit diagonal, entries in
    [-1, 1], positive semidefinite within `numerical_tolerances.matrix_psd`).
-   Every asset carries `beta`.
+   Every asset carries `beta`. A matrix that is not square, not symmetric, or
+   lacks a unit diagonal fails as `NUMERICAL_ERROR` (`INVALID_CORRELATION_MATRIX`);
+   one that fails the semidefiniteness tolerance fails as `NUMERICAL_ERROR`
+   (`MATRIX_NOT_PSD`).
 2. **Return series only.** Omit `correlation_matrix_90d` and every `beta`, and
    supply `return_series`; both are derived from the same simple daily returns.
 3. **Mixed.** Supply whichever matrix or betas you trust and the series for the
@@ -103,7 +108,10 @@ universe, because the contract has no benchmark return series. Fewer than two
 complete rows, a ticker that never appears, a zero-variance asset return column
 when a matrix is derived, or a zero-variance equal-weighted market leg when
 beta is derived gives `DATA_INSUFFICIENT` with `MISSING_RETURN_SERIES` — never
-a zero. Two rows is only a derivability floor, not a statistical guarantee:
+a zero. A derived beta outside the contract range [-10, 10] is refused the
+same way rather than clipped or accepted: supply that beta explicitly or a
+longer return series. Two rows is only a derivability floor, not a statistical
+guarantee:
 supply a history comparable to the 90-day horizon the matrix is named for, and
 supply `beta` directly if you need betas against a specific index rather than
 the equal-weighted universe. Omitting the matrix or a beta without any
@@ -145,16 +153,21 @@ Optional:
   warning rather than rejecting the file.
 - `cost_lots`: needed only for `realized_gain_loss_summary`. Each lot requires
   `lot_id`, `acquisition_date` (YYYY-MM-DD), `quantity` (> 0), and
-  `unit_cost_hkd` (≥ 0); lot quantities for a position must reconcile with its
-  `shares` or the request fails with `COST_LOT_QUANTITY_MISMATCH`. Omit the
-  field when you do not have lot data; the summary is then unavailable and a
-  proposal can still be produced.
+  `unit_cost_hkd` (≥ 0). Lot quantities for a position may cover fewer shares
+  than `shares` — a sell reaching uncovered shares makes the summary `PARTIAL`
+  or `NOT_AVAILABLE` with `MISSING_COST_LOT`, while a proposal can still be
+  produced — and they may not total more than `shares`
+  (`COST_LOT_QUANTITY_MISMATCH`). An `acquisition_date` after
+  `portfolio_state.as_of` is rejected (`COST_LOT_ACQUISITION_DATE`). Omit the
+  field when you have no lot data.
 - `benchmark`: `name` and `weights` (asset tickers → weights in [0, 1], at
   most one plus the weight-sum tolerance in total; an unknown ticker is
   `BENCHMARK_UNKNOWN_TICKER`). Optional `sector_exposures` must equal the
   per-sector sums of those weights or the request is `INPUT_ERROR`.
-- `reported_risk_metrics` and per-position `factor_exposures`: cross-checks;
-  the tool recomputes them and they never replace calculated values.
+- `reported_risk_metrics` and per-position `factor_exposures`: accepted and
+  validated for compatibility, but currently ignored — the tool calculates
+  metrics and factor exposures from `market_data`, and these fields never
+  replace the calculated values.
 
 ### `user_objective.json`
 
@@ -224,11 +237,18 @@ are never preflight statuses. Failure statuses are `INPUT_ERROR`,
 with at least one diagnostic in `errors` carrying `code`, `message`, and
 `field_path`. `warnings` report conditions such as a `REPORTED_WEIGHT_MISMATCH`
 or stale data; `assumptions` include any zero-cost and derivation notes. Exit
-code `0` means a schema-valid report was printed; exit code `2` means the
-fixed fallback report or an argparse error was written instead.
+code `0` means a schema-valid report was printed; exit code `2` means the fixed
+fallback report was used instead (argparse also exits `2` for a malformed
+command line, printing usage rather than JSON).
 
-Fix the `field_path` entries and rerun until the report is `OK`, then drop
-`--check-only` for the rebalancing response.
+Fix the `field_path` entries and rerun until the report is `OK`. `OK` is
+necessary but not sufficient for a proposal: preflight does not parse
+`user_objective.text` and does not check which risk data the objective needs,
+so a later full run can still return `INPUT_ERROR` (for example, objective
+text outside the grammar), `DATA_INSUFFICIENT` (for example, a volatility the
+objective requires; preflight only reports `MISSING_VOLATILITY` as a warning),
+`INFEASIBLE`, or an optimization failure. Drop `--check-only` for the
+rebalancing response.
 
 ### Common rejections
 
@@ -237,8 +257,10 @@ Fix the `field_path` entries and rerun until the report is `OK`, then drop
 | A required asset field (`board_lot_size`), `schema_version`, or `base_currency` is missing or malformed | `INPUT_ERROR` |
 | Matrix or a beta omitted with no `return_series` | `INPUT_ERROR` / `REQUIRED_FIELD_MISSING` at `return_series` |
 | Return series too short, missing a universe ticker, or a zero-variance leg blocks a derived value | `DATA_INSUFFICIENT` / `MISSING_RETURN_SERIES` |
-| Supplied matrix not square, symmetric, unit-diagonal, or positive semidefinite | `NUMERICAL_ERROR` / `INVALID_CORRELATION_MATRIX` |
-| Matrix tickers do not name exactly the universe | `DATA_INSUFFICIENT` |
+| Supplied matrix not square, not symmetric, or lacking a unit diagonal | `NUMERICAL_ERROR` / `INVALID_CORRELATION_MATRIX` |
+| Supplied matrix not positive semidefinite within `matrix_psd` | `NUMERICAL_ERROR` / `MATRIX_NOT_PSD` |
+| Matrix tickers do not name exactly the universe | `DATA_INSUFFICIENT` / `CORRELATION_UNIVERSE_MISMATCH` |
+| A derived beta falls outside the contract range [-10, 10] | `DATA_INSUFFICIENT` / `MISSING_RETURN_SERIES` |
 | Objective needs volatility or expected return that no asset supplies | `DATA_INSUFFICIENT` / `MISSING_VOLATILITY` or `MISSING_EXPECTED_RETURN` |
 | Position ticker absent from market data, or duplicate ticker | `INPUT_ERROR` / `UNKNOWN_TICKER` or `DUPLICATE_TICKER` |
 | Objective text outside the closed grammar, wrong unit marker, or text/structured disagreement | `INPUT_ERROR` |
@@ -267,5 +289,5 @@ Corroborating official sources: IRD https://www.ird.gov.hk/eng/faq/sdu.htm; AFRC
 
 Notes:
 
-- Schema-validation outcomes and final-status outcomes are both enforced by the test suite (`tests/unit/`, `tests/integration/`). The fixtures keep stable expectations: `valid_minimal` returns `OK`, `invalid_input` returns `INPUT_ERROR`, `infeasible_constraints` returns `INFEASIBLE`, and `insufficient_data` returns `DATA_INSUFFICIENT`.
+- Schema-validation outcomes and final-status outcomes are both enforced by the repository's development test suite, which is excluded from the published artifacts. The fixtures keep stable expectations: `valid_minimal` returns `OK`, `invalid_input` returns `INPUT_ERROR`, `infeasible_constraints` returns `INFEASIBLE`, and `insufficient_data` returns `DATA_INSUFFICIENT`.
 - Do not replace these fixtures with real holdings, real market data, or personal information; use synthetic or explicitly authorized data only.

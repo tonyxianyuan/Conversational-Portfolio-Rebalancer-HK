@@ -526,7 +526,7 @@ def _run_validated(
             status=feasibility_status,
             errors=report.diagnostics(),
             data_timestamp=timestamp,
-            assumptions=(*cost_assumptions, *normalized.assumptions),
+            assumptions=normalized.assumptions,
             warnings=normalized.warnings,
             proposal=propose(constraints, context),
         )
@@ -537,7 +537,7 @@ def _run_validated(
         constraints,
         context,
         data_timestamp=timestamp,
-        assumptions=(*cost_assumptions, *normalized.assumptions),
+        assumptions=normalized.assumptions,
         warnings=normalized.warnings,
         warnings_sink=warnings_sink,
         objective=objective,
@@ -852,7 +852,58 @@ def run_preflight(
         )
 
     started = time.perf_counter()
-    normalized = normalize(result, now=moment)
+    try:
+        normalized = normalize(result, now=moment)
+    except ArithmeticError as error:
+        _emit(
+            active_request_id,
+            "stage_failed",
+            started,
+            stage="exception_mapping",
+            status="NUMERICAL_ERROR",
+            error_class=type(error).__name__,
+        )
+        return build_check_report(
+            status="NUMERICAL_ERROR",
+            data_timestamp=timestamp,
+            assumptions=cost_assumptions,
+            errors=(
+                Diagnostic(
+                    code=ErrorCode.METRIC_NOT_FINITE,
+                    message=(
+                        "numerical processing: a stage raised "
+                        f"{type(error).__name__}; no result is available and "
+                        "no trades are proposed"
+                    ),
+                    field_path=None,
+                ),
+            ),
+        )
+    except (TypeError, ValueError) as error:
+        _emit(
+            active_request_id,
+            "stage_failed",
+            started,
+            stage="exception_mapping",
+            status="OUTPUT_VALIDATION_FAILED",
+            error_class=type(error).__name__,
+        )
+        return build_check_report(
+            status="OUTPUT_VALIDATION_FAILED",
+            data_timestamp=timestamp,
+            assumptions=cost_assumptions,
+            errors=(
+                Diagnostic(
+                    code=ErrorCode.OUTPUT_VALIDATION_FAILED,
+                    message=(
+                        "normalization: a stage raised "
+                        f"{type(error).__name__}; no result is available and "
+                        "no trades are proposed"
+                    ),
+                    field_path=None,
+                ),
+            ),
+        )
     if isinstance(normalized, PipelineFailure):
         _emit(
             active_request_id,
@@ -887,6 +938,6 @@ def run_preflight(
     return build_check_report(
         status="OK",
         data_timestamp=timestamp,
-        assumptions=(*cost_assumptions, *normalized.assumptions),
+        assumptions=normalized.assumptions,
         warnings=normalized.warnings,
     )

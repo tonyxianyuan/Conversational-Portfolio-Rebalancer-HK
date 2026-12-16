@@ -466,8 +466,9 @@ def _check(item: ParsedConstraint, facts: _Facts) -> Check:
     elif item.type in {"MIN_BETA", "MAX_BETA"}:
         value = _exposure(facts, facts.betas)
         evidence = (
-            "Beta is the weighted sum of supplied asset betas. "
-            "Source: market_data.assets[].beta, weighted by post-trade weights."
+            "Beta is the weighted sum of the asset betas (supplied or "
+            "derived). Source: market_data.assets[].beta, or the beta derived "
+            "from return_series when omitted, weighted by post-trade weights."
         )
     elif item.type == "MAX_TRACKING_ERROR":
         value = _solve_vector_distance(facts, facts.benchmark)

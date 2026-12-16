@@ -36,7 +36,7 @@
       "post": 0.13864,
       "delta": 0.017048,
       "unit": "DECIMAL",
-      "method": "Square root of w' * covariance * w, using the supplied 90-day correlations and annual volatilities, already annual."
+      "method": "Square root of w' * covariance * w, using the supplied or derived 90-day correlations and the supplied annual volatilities, already annual."
     },
     "sharpe_ratio": {
       "pre": 0.208615,
@@ -71,7 +71,7 @@
       "post": 0.873888,
       "delta": 0.012912,
       "unit": "RATIO",
-      "method": "Weighted sum of the supplied asset betas, with the cash leg carrying zero beta."
+      "method": "Weighted sum of the asset betas (supplied or derived), with the cash leg carrying zero beta."
     },
     "concentration_risk": {
       "pre": 0.95122,

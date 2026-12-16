@@ -12,14 +12,17 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
+import pytest
 from jsonschema import Draft202012Validator, FormatChecker
 
+from portfolio_rebalancer import api as api_module
 from portfolio_rebalancer import pipeline as pipeline_module
 from portfolio_rebalancer.api import main, run_check_from_files
 from portfolio_rebalancer.codes import ErrorCode
 from portfolio_rebalancer.models import Diagnostic
 from portfolio_rebalancer.pipeline import run_preflight
 from portfolio_rebalancer.serialization import (
+    ResponseValidationError,
     build_check_report,
     serialize_check_report,
 )
@@ -296,3 +299,205 @@ def test_check_report_schema_rejects_trades_and_illegal_combinations() -> None:
     assert _errors(error_without_errors)
 
     assert serialize_check_report(valid).endswith("\n")
+
+
+def test_preflight_reports_a_non_psd_matrix_as_numerical_error(
+    tmp_path: Path,
+) -> None:
+    documents = _documents()
+    documents["market_data.json"]["correlation_matrix_90d"]["values"] = [
+        [1.0, 0.9, 0.9],
+        [0.9, 1.0, -0.9],
+        [0.9, -0.9, 1.0],
+    ]
+
+    report = _check(tuple(_write(documents, tmp_path)))
+
+    assert report["status"] == "NUMERICAL_ERROR"
+    assert report["proposed_trades"] == []
+    assert [error["code"] for error in report["errors"]] == ["MATRIX_NOT_PSD"]
+    assert report["errors"][0]["field_path"] == "correlation_matrix_90d.values"
+
+
+def test_preflight_reports_data_insufficient_for_an_uncovered_series(
+    tmp_path: Path,
+) -> None:
+    documents = _documents()
+    market = documents["market_data.json"]
+    del market["correlation_matrix_90d"]
+    for asset in market["assets"]:
+        del asset["beta"]
+    for row in market["return_series"]["rows"]:
+        del row["returns"]["CCC"]
+
+    report = _check(tuple(_write(documents, tmp_path)))
+
+    assert report["status"] == "DATA_INSUFFICIENT"
+    assert report["data_timestamp"] == "2026-11-27T21:00:00Z"
+    assert report["proposed_trades"] == []
+    assert [error["code"] for error in report["errors"]] == [
+        "MISSING_RETURN_SERIES"
+    ]
+    assert report["errors"][0]["field_path"] == "return_series"
+
+
+def test_preflight_does_not_parse_objective_text_or_check_feasibility(
+    tmp_path: Path,
+) -> None:
+    infeasible = _check(_paths("infeasible_constraints"))
+    assert infeasible["status"] == "OK"
+    assert infeasible["proposed_trades"] == []
+
+    documents = _documents()
+    documents["user_objective.json"] = {"text": "please make it nicer"}
+    report = _check(tuple(_write(documents, tmp_path)))
+
+    assert report["status"] == "OK"
+    assert report["errors"] is None
+    assert report["proposed_trades"] == []
+
+
+def test_preflight_accepts_two_complete_rows_for_derivation(tmp_path: Path) -> None:
+    documents = _documents()
+    market = documents["market_data.json"]
+    del market["correlation_matrix_90d"]
+    for asset in market["assets"]:
+        del asset["beta"]
+    market["return_series"]["rows"] = [
+        {"date": "2026-11-26", "returns": {"AAA": 0.01, "BBB": 0.006, "CCC": 0.002}},
+        {"date": "2026-11-27", "returns": {"AAA": -0.01, "BBB": -0.006, "CCC": -0.002}},
+    ]
+
+    report = _check(tuple(_write(documents, tmp_path)))
+
+    assert report["status"] == "OK"
+    assert any("2 complete rows" in item for item in report["assumptions"])
+
+
+def test_preflight_records_the_zero_cost_assumption_once(tmp_path: Path) -> None:
+    documents = _documents()
+    del documents["calculation_config.json"]["transaction_costs"]
+
+    report = _check(tuple(_write(documents, tmp_path)))
+
+    assert report["status"] == "OK"
+    assert (
+        report["assumptions"].count(
+            "Transaction costs are assumed to be zero because no cost "
+            "configuration was supplied."
+        )
+        == 1
+    )
+
+
+def test_preflight_maps_a_validation_exception_without_leaking_it(
+    monkeypatch: Any,
+) -> None:
+    def fail_validate(*args: object, **kwargs: object) -> object:
+        raise TypeError("secret-client-value")
+
+    monkeypatch.setattr(pipeline_module, "validate_inputs", fail_validate)
+    documents = _documents()
+
+    report = run_preflight(
+        portfolio_state=documents["portfolio_state.json"],
+        market_data=documents["market_data.json"],
+        user_objective=documents["user_objective.json"],
+        calculation_config=documents["calculation_config.json"],
+        now=NOW,
+    )
+
+    assert _errors(report) == []
+    assert report["status"] == "OUTPUT_VALIDATION_FAILED"
+    assert report["data_timestamp"] is None
+    assert report["proposed_trades"] == []
+    errors = report["errors"]
+    assert isinstance(errors, list)
+    assert [error["code"] for error in errors] == ["OUTPUT_VALIDATION_FAILED"]
+    assert "secret-client-value" not in json.dumps(report)
+
+
+@pytest.mark.parametrize(
+    ("error_type", "status", "code"),
+    [
+        (ValueError, "OUTPUT_VALIDATION_FAILED", "OUTPUT_VALIDATION_FAILED"),
+        (TypeError, "OUTPUT_VALIDATION_FAILED", "OUTPUT_VALIDATION_FAILED"),
+        (ArithmeticError, "NUMERICAL_ERROR", "METRIC_NOT_FINITE"),
+    ],
+)
+def test_preflight_maps_normalization_exceptions_with_the_timestamp(
+    monkeypatch: Any,
+    error_type: type[Exception],
+    status: str,
+    code: str,
+) -> None:
+    def fail_normalize(*args: object, **kwargs: object) -> object:
+        raise error_type("secret-client-value")
+
+    monkeypatch.setattr(pipeline_module, "normalize", fail_normalize)
+    documents = _documents()
+
+    report = run_preflight(
+        portfolio_state=documents["portfolio_state.json"],
+        market_data=documents["market_data.json"],
+        user_objective=documents["user_objective.json"],
+        calculation_config=documents["calculation_config.json"],
+        now=NOW,
+    )
+
+    assert _errors(report) == []
+    assert report["status"] == status
+    assert report["data_timestamp"] == "2026-11-27T21:00:00Z"
+    assert report["proposed_trades"] == []
+    errors = report["errors"]
+    assert isinstance(errors, list)
+    assert [error["code"] for error in errors] == [code]
+    assert "secret-client-value" not in json.dumps(report)
+
+
+def test_fixed_check_fallback_is_schema_valid() -> None:
+    assert _errors(api_module._FIXED_CHECK_FALLBACK_RESPONSE) == []
+    assert api_module._FIXED_CHECK_FALLBACK_RESPONSE["status"] == (
+        "OUTPUT_VALIDATION_FAILED"
+    )
+    assert json.loads(api_module._FIXED_CHECK_FALLBACK_JSON) == (
+        api_module._FIXED_CHECK_FALLBACK_RESPONSE
+    )
+
+
+def test_cli_check_only_falls_back_when_the_report_fails_serialization(
+    monkeypatch: Any,
+    capsys: Any,
+) -> None:
+    def fail_serialize(payload: dict[str, object]) -> str:
+        raise ResponseValidationError(["rejected preflight report"])
+
+    monkeypatch.setattr(api_module, "serialize_check_report", fail_serialize)
+
+    exit_code = main(["--check-only", *map(str, _paths("valid_minimal"))])
+    captured = capsys.readouterr()
+
+    assert exit_code == 2
+    assert captured.out == api_module._FIXED_CHECK_FALLBACK_JSON
+    assert _errors(json.loads(captured.out)) == []
+
+
+def test_check_from_files_falls_back_when_preflight_raises(
+    monkeypatch: Any,
+) -> None:
+    def fail_preflight(*args: object, **kwargs: object) -> object:
+        raise RuntimeError("secret-client-value")
+
+    monkeypatch.setattr(api_module, "run_preflight", fail_preflight)
+
+    output = run_check_from_files(*_paths("valid_minimal"), now=NOW)
+
+    assert output == api_module._FIXED_CHECK_FALLBACK_JSON
+    assert "secret-client-value" not in output
+
+
+def test_build_check_report_rejects_an_explicit_empty_errors_sequence() -> None:
+    with pytest.raises(ValueError, match="OK check report"):
+        build_check_report(status="OK", data_timestamp=NOW, errors=())
+    with pytest.raises(ValueError, match="OK check report"):
+        build_check_report(status="OK", data_timestamp=NOW, errors=[])

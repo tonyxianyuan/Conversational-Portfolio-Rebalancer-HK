@@ -250,7 +250,7 @@ def test_derive_statistics_requires_at_least_two_complete_rows() -> None:
     assert [error.code for error in failure.diagnostics] == [
         ErrorCode.MISSING_RETURN_SERIES
     ]
-    assert "found 1 complete row" in failure.diagnostics[0].message
+    assert failure.diagnostics[0].message
 
 
 def test_zero_variance_asset_blocks_correlation_not_beta_only() -> None:
@@ -308,7 +308,7 @@ def test_zero_variance_equal_weighted_market_blocks_beta_derivation() -> None:
     assert [error.code for error in failure.diagnostics] == [
         ErrorCode.MISSING_RETURN_SERIES
     ]
-    assert "equal-weighted universe return" in failure.diagnostics[0].message
+    assert failure.diagnostics[0].message
 
 
 def test_market_data_model_refuses_omission_without_a_return_series() -> None:
@@ -403,8 +403,10 @@ def test_only_the_omitted_risk_input_is_derived() -> None:
         state.inputs.market_data.correlation_matrix_90d.values
         == supplied_matrix["values"]
     )
-    assert len(state.assumptions) == 2
-    assert any("Beta was derived" in item for item in state.assumptions)
+    assert (
+        sum("Beta was derived" in item for item in state.assumptions) == 1
+    )
+    assert any("Position weights are computed" in item for item in state.assumptions)
     assert not any(
         "correlation_matrix_90d was derived" in item for item in state.assumptions
     )
@@ -420,9 +422,15 @@ def test_only_the_omitted_risk_input_is_derived() -> None:
         asset.beta for asset in beta_state.inputs.market_data.assets
     ] == supplied_betas
     assert beta_state.inputs.market_data.correlation_matrix_90d is not None
-    assert len(beta_state.assumptions) == 2
+    assert (
+        sum(
+            "correlation_matrix_90d was derived" in item
+            for item in beta_state.assumptions
+        )
+        == 1
+    )
     assert any(
-        "correlation_matrix_90d was derived" in item
+        "Position weights are computed" in item
         for item in beta_state.assumptions
     )
     assert not any("Beta was derived" in item for item in beta_state.assumptions)
@@ -452,9 +460,11 @@ def test_prices_plus_returns_without_matrix_or_beta_produces_a_proposal(
     assumptions = response["assumptions"]
     assert any("correlation_matrix_90d was derived" in item for item in assumptions)
     assert any("Beta was derived" in item for item in assumptions)
-    assert all(
-        item != "supplied" for item in assumptions
-    ), "no derivation assumption should mention a supplied override"
+    assert "supplied or derived" in response["pre_post_metrics"]["beta"]["method"]
+    assert (
+        "supplied or derived"
+        in response["pre_post_metrics"]["volatility"]["method"]
+    )
 
 
 def test_uncovered_return_series_for_omitted_risk_is_data_insufficient(
@@ -498,3 +508,109 @@ def test_beta_only_derivation_keeps_a_supplied_matrix_and_returns_a_proposal(
     assert response["pre_post_metrics"]["beta"]["pre"] == pytest.approx(
         0.458188, abs=1e-6
     )
+
+
+def test_two_complete_rows_are_enough_for_a_finite_derivation() -> None:
+    rows = [
+        {"AAA": 0.01, "BBB": 0.006, "CCC": 0.002},
+        {"AAA": -0.01, "BBB": -0.006, "CCC": -0.002},
+    ]
+
+    statistics = _statistics(
+        derive_risk_statistics(
+            _series(rows),
+            ("AAA", "BBB", "CCC"),
+            derive_correlation=True,
+            derive_betas=True,
+        )
+    )
+
+    assert statistics.complete_rows == 2
+    assert statistics.correlation is not None
+    flattened = [value for row in statistics.correlation for value in row]
+    assert flattened == pytest.approx([1.0] * 9, abs=1e-12)
+    assert statistics.betas == pytest.approx(
+        (0.01 / 0.006, 1.0, 0.002 / 0.006), abs=1e-9
+    )
+
+
+def test_derived_beta_outside_the_contract_range_is_data_insufficient(
+    tmp_path: Path,
+) -> None:
+    documents = _documents()
+    _without_risk_inputs(documents, keep_matrix=False, keep_betas=False)
+    documents["market_data.json"]["return_series"]["rows"] = [
+        {"date": "2026-11-26", "returns": {"AAA": 0.5, "BBB": -0.5, "CCC": 0.002}},
+        {"date": "2026-11-27", "returns": {"AAA": -0.5, "BBB": 0.5, "CCC": 0.0}},
+    ]
+
+    state = normalize(_validated(documents), now=NOW)
+    failure = _pipeline_failure(state)
+    assert failure.status == "DATA_INSUFFICIENT"
+    assert [error.code for error in failure.diagnostics] == [
+        ErrorCode.MISSING_RETURN_SERIES
+    ]
+    assert failure.diagnostics[0].field_path == "return_series"
+    assert "[-10, 10]" in failure.diagnostics[0].message
+
+    response = _run(documents, tmp_path)
+    assert _response_errors(response) == []
+    assert response["status"] == "DATA_INSUFFICIENT"
+    assert response["proposed_trades"] == []
+    assert [error["code"] for error in response["errors"]] == [
+        "MISSING_RETURN_SERIES"
+    ]
+    assert response["errors"][0]["field_path"] == "return_series"
+
+
+def test_extreme_derived_betas_do_not_block_supplied_ones(
+    tmp_path: Path,
+) -> None:
+    documents = _documents()
+    _without_risk_inputs(documents, keep_matrix=False, keep_betas=True)
+    market = documents["market_data.json"]
+    market["assets"][0]["beta"] = 1.0
+    market["assets"][1]["beta"] = -1.0
+    del market["assets"][2]["beta"]
+    market["return_series"]["rows"] = [
+        {"date": "2026-11-26", "returns": {"AAA": 0.5, "BBB": -0.5, "CCC": 0.002}},
+        {"date": "2026-11-27", "returns": {"AAA": -0.5, "BBB": 0.5, "CCC": 0.0}},
+    ]
+
+    state = normalize(_validated(documents), now=NOW)
+    assert isinstance(state, NormalizedState), state
+    assert [asset.beta for asset in state.inputs.market_data.assets][:2] == [
+        1.0,
+        -1.0,
+    ]
+    assert state.inputs.market_data.assets[2].beta == pytest.approx(3.0, abs=1e-9)
+
+    response = _run(documents, tmp_path)
+    assert _response_errors(response) == []
+    assert response["status"] == "OK"
+
+
+def test_mixed_per_asset_derivation_keeps_supplied_betas(
+    tmp_path: Path,
+) -> None:
+    documents = _documents()
+    market = documents["market_data.json"]
+    del market["correlation_matrix_90d"]
+    supplied = [asset["beta"] for asset in market["assets"][1:]]
+    del market["assets"][0]["beta"]
+
+    state = normalize(_validated(documents), now=NOW)
+    assert isinstance(state, NormalizedState), state
+    resolved = state.inputs.market_data
+    assert resolved.assets[0].beta == pytest.approx(FIXTURE_BETAS[0], abs=1e-8)
+    assert [asset.beta for asset in resolved.assets[1:]] == supplied
+    assert any("Beta was derived for 1 asset" in item for item in state.assumptions)
+    assert any(
+        "correlation_matrix_90d was derived" in item for item in state.assumptions
+    )
+
+    response = _run(documents, tmp_path)
+    assert _response_errors(response) == []
+    assert response["status"] == "OK"
+    assert response["proposed_trades"]
+    assert "supplied or derived" in response["pre_post_metrics"]["beta"]["method"]

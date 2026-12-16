@@ -68,8 +68,11 @@ The preflight report uses `check_report.schema.json`: `mode` is `"check_only"`,
 means boundary validation and normalization succeeded (including any derived
 risk input); preflight never parses the objective or calls the solver, so it
 does not report `INFEASIBLE` or `OPTIMIZATION_FAILED` and does not promise a
-feasible proposal exists. Exit codes are the same, including the fixed
-fallback report with exit code `2` when even the report fails its schema.
+feasible proposal exists (a full run can still return `INPUT_ERROR` for
+unparseable objective text or `DATA_INSUFFICIENT` for risk data the objective
+needs). Exit codes are the same, including the fixed fallback report with exit
+code `2` when even the report fails its schema; argparse exits `2` with usage
+text for a malformed command line.
 
 Build and install the wheel if you need the CLI outside the source tree:
 

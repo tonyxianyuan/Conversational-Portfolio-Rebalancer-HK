@@ -279,7 +279,7 @@ def _standard_deviation(
 ) -> Measurement:
     """Turn a variance into a deviation, or say why there is not one.
 
-    A materially negative variance means the supplied correlations contradict
+    A materially negative variance means the resolved correlations contradict
     the book — every PSD matrix gives a nonnegative quadratic form — so the
     honest answer is that the risk figure is unavailable, not that risk is zero.
     """
@@ -293,7 +293,7 @@ def _standard_deviation(
     if variance < -_NEGATIVE_VARIANCE_TOLERANCE:
         return _unavailable(
             ErrorCode.MATRIX_NOT_PSD,
-            "market_data.correlation_matrix_90d: the supplied correlations give "
+            "market_data correlation inputs: the correlations in use give "
             f"a negative {what} for this book, so it is unavailable",
             field_path,
         )
@@ -340,7 +340,7 @@ def _sharpe_ratio(book: Book, inputs: MetricInputs) -> Measurement:
 
 
 def _beta(book: Book, inputs: MetricInputs) -> Measurement:
-    """Weighted sum of the supplied asset betas; cash has zero beta."""
+    """Weighted sum of the asset betas (supplied or derived); cash has zero beta."""
 
     return Measurement(
         sum(
@@ -505,8 +505,8 @@ _SPECS: tuple[_Spec, ...] = (
         unit=DECIMAL,
         measure=_volatility,
         method=(
-            "Square root of w' * covariance * w, using the supplied 90-day "
-            "correlations and annual volatilities, already annual."
+            "Square root of w' * covariance * w, using the supplied or derived "
+            "90-day correlations and the supplied annual volatilities, already annual."
         ),
     ),
     _Spec(
@@ -553,8 +553,8 @@ _SPECS: tuple[_Spec, ...] = (
         unit=RATIO,
         measure=_beta,
         method=(
-            "Weighted sum of the supplied asset betas, with the cash leg "
-            "carrying zero beta."
+            "Weighted sum of the asset betas (supplied or derived), with the "
+            "cash leg carrying zero beta."
         ),
     ),
     _Spec(

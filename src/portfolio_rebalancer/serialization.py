@@ -699,7 +699,7 @@ def build_check_report(
     """
 
     if status == "OK":
-        if errors:
+        if errors is not None:
             raise ValueError("an OK check report cannot carry errors")
     elif not errors:
         raise ValueError("a non-OK check report requires at least one diagnostic")

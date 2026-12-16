@@ -35,6 +35,9 @@ def _coerce_integral_number(value: object) -> object:
     return value
 
 
+BETA_MIN = -10.0
+BETA_MAX = 10.0
+
 Ticker = Annotated[str, StringConstraints(pattern=r"^[A-Z0-9.-]{1,20}$")]
 ShortText = Annotated[str, StringConstraints(min_length=1, max_length=100)]
 UnitInterval = Annotated[float, Field(ge=0, le=1)]
@@ -310,7 +313,7 @@ class Asset(BoundaryModel):
 
     ticker: Ticker
     price_hkd: float = Field(gt=0)
-    beta: float | None = Field(default=None, ge=-10, le=10)
+    beta: float | None = Field(default=None, ge=BETA_MIN, le=BETA_MAX)
     sector: ShortText
     expected_return_annual: float | None = Field(default=None, ge=-1, le=1)
     volatility_annual: float | None = Field(default=None, gt=0, le=5)
