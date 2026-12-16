@@ -214,7 +214,7 @@ No trade list is ever produced for an infeasible request; the user approves a re
 
 ## System Architecture & Data Flow
 
-Source: [`diagram.md`](diagram.md) (generated with gitdiagram). Each node is a real module in `src/portfolio_rebalancer/`.
+Each node is a real module in `src/portfolio_rebalancer/`.
 
 ```mermaid
 flowchart TD
@@ -369,7 +369,6 @@ Exit code `0` means a contract-valid document was printed (whatever its status);
 ├── Agent.md                    # Behavioural contract: inputs, grammar, response contract, limitations
 ├── Architecture.md             # Module responsibilities, data flow, design decisions
 ├── Engineering-Standards.md    # Coding, testing, logging, and security rules
-├── diagram.md                  # Source for the architecture diagram above
 ├── pyproject.toml              # Pinned dependencies, tool configuration, console script
 ├── uv.lock                     # Locked dependency graph
 ├── LICENSE                     # MIT
@@ -493,4 +492,3 @@ Licensed under the [MIT License](LICENSE). Runtime dependencies include Apache-2
 - [`Architecture.md`](Architecture.md) — module boundaries, numerical reliability, security considerations
 - [`Engineering-Standards.md`](Engineering-Standards.md) — coding, testing, logging, and release rules
 - [`examples/README.md`](examples/README.md) — fixture guide and real-data conformance notes
-- [`diagram.md`](diagram.md) — architecture diagram source (Mermaid)
