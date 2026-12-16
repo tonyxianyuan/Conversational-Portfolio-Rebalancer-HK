@@ -278,7 +278,7 @@ def test_r1_wheel_bundle_carries_schemas_and_console_script() -> None:
     names = sorted(
         item.name for item in bundle.iterdir() if item.name.endswith(".schema.json")
     )
-    assert len(names) == 5
+    assert len(names) == 6
 
     config = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))
     assert config["project"]["scripts"]["rebalance"] == "portfolio_rebalancer.api:main"

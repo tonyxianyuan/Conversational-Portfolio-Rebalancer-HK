@@ -32,6 +32,7 @@ from portfolio_rebalancer.verification import Check, ComplianceReport
 
 _SCHEMA_BUNDLE = files("portfolio_rebalancer.schemas")
 RESPONSE_SCHEMA_NAME = "rebalancing_response.schema.json"
+CHECK_REPORT_SCHEMA_NAME = "check_report.schema.json"
 
 # The rationale prints percentages to two decimal places, so that is also the
 # precision at which it decides whether anything moved.
@@ -51,13 +52,22 @@ class ResponseValidationError(ValueError):
         super().__init__("; ".join(self.failures))
 
 
-@lru_cache(maxsize=1)
-def _response_validator() -> Draft202012Validator:
+def _validator_for(schema_name: str) -> Draft202012Validator:
     # Resources are resolved from the installed package so a built wheel works
     # outside the source tree.
-    schema_text = (_SCHEMA_BUNDLE / RESPONSE_SCHEMA_NAME).read_text(encoding="utf-8")
+    schema_text = (_SCHEMA_BUNDLE / schema_name).read_text(encoding="utf-8")
     schema = json.loads(schema_text)
     return Draft202012Validator(schema, format_checker=FormatChecker())
+
+
+@lru_cache(maxsize=1)
+def _response_validator() -> Draft202012Validator:
+    return _validator_for(RESPONSE_SCHEMA_NAME)
+
+
+@lru_cache(maxsize=1)
+def _check_report_validator() -> Draft202012Validator:
+    return _validator_for(CHECK_REPORT_SCHEMA_NAME)
 
 
 def _timestamp(data_timestamp: datetime | None) -> str | None:
@@ -673,6 +683,37 @@ def build_relaxation_proposal(
     }
 
 
+def build_check_report(
+    *,
+    status: str,
+    data_timestamp: datetime | None,
+    assumptions: Sequence[str] = (),
+    warnings: Sequence[Diagnostic] = (),
+    errors: Sequence[Diagnostic] | None = None,
+) -> dict[str, object]:
+    """Assemble a ``--check-only`` preflight report without any proposal.
+
+    ``status`` is ``OK`` only when boundary validation and normalization both
+    passed. The report never carries trades; its status describes the input
+    files, not a rebalancing plan, and no solver has run.
+    """
+
+    if status == "OK":
+        if errors:
+            raise ValueError("an OK check report cannot carry errors")
+    elif not errors:
+        raise ValueError("a non-OK check report requires at least one diagnostic")
+    return {
+        "mode": "check_only",
+        "status": status,
+        "data_timestamp": _timestamp(data_timestamp),
+        "assumptions": list(assumptions),
+        "warnings": [asdict(item) for item in canonical_diagnostics(warnings)],
+        "errors": None if errors is None else [asdict(item) for item in errors],
+        "proposed_trades": [],
+    }
+
+
 def build_output_validation_failure_response(
     failures: Sequence[str],
 ) -> dict[str, object]:
@@ -704,10 +745,11 @@ def build_output_validation_failure_response(
     )
 
 
-def serialize_response(response: Mapping[str, object]) -> str:
-    """Validate a response against the public schema and serialize it as JSON."""
-
-    validation_errors = list(_response_validator().iter_errors(response))
+def _serialize_against(
+    validator: Draft202012Validator,
+    payload: Mapping[str, object],
+) -> str:
+    validation_errors = list(validator.iter_errors(payload))
     if validation_errors:
         raise ResponseValidationError(
             [
@@ -716,4 +758,16 @@ def serialize_response(response: Mapping[str, object]) -> str:
                 for error in validation_errors
             ]
         )
-    return json.dumps(response, indent=2, ensure_ascii=False, allow_nan=False) + "\n"
+    return json.dumps(payload, indent=2, ensure_ascii=False, allow_nan=False) + "\n"
+
+
+def serialize_response(response: Mapping[str, object]) -> str:
+    """Validate a response against the public schema and serialize it as JSON."""
+
+    return _serialize_against(_response_validator(), response)
+
+
+def serialize_check_report(report: Mapping[str, object]) -> str:
+    """Validate a preflight report against its schema and serialize it as JSON."""
+
+    return _serialize_against(_check_report_validator(), report)

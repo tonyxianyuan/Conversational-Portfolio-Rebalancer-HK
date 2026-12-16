@@ -15,7 +15,7 @@ import pytest
 ROOT = Path(__file__).resolve().parents[2]
 MIRROR_DIR = ROOT / "schemas"
 PACKAGED_BUNDLE = files("portfolio_rebalancer.schemas")
-EXPECTED_SCHEMA_COUNT = 5
+EXPECTED_SCHEMA_COUNT = 6
 
 
 def _packaged_schema_names() -> list[str]:

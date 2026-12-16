@@ -74,7 +74,7 @@ src/portfolio_rebalancer/
   py.typed
   schemas/
     __init__.py
-    *.schema.json
+    *.schema.json      # input contracts, response contract, check-report contract
 scripts/
   sync_schemas.py
   check_reproducibility.py
@@ -134,6 +134,8 @@ uv.lock
 | `OPTIMIZATION_FAILED` | Solver failure or unsupported objective after valid input |
 | `NUMERICAL_ERROR` | Non-finite values, invalid matrices, or failed numerical invariants |
 | `OUTPUT_VALIDATION_FAILED` | Internal response does not satisfy the public contract |
+
+The `--check-only` preflight report is a separate public document with its own schema, `check_report.schema.json`; its status set is the subset `OK`, `INPUT_ERROR`, `DATA_INSUFFICIENT`, `NUMERICAL_ERROR`, and `OUTPUT_VALIDATION_FAILED`, and it never carries trades. The statuses above remain the vocabulary for a rebalancing response.
 
 - Catch specific exceptions at module boundaries; attach field paths and safe context.
 - Preserve the original exception for local debugging without exposing secrets or client data.

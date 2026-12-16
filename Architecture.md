@@ -19,7 +19,7 @@ Field requirements and units are owned by `Agent.md`.
 
 ### Outputs
 
-A single JSON response containing a public status, assumptions, warnings, proposal and analysis objects, and compliance evidence. If constraints are infeasible, the response contains a minimum-relaxation proposal rather than forced trades. Invalid input or processing failure returns a stable non-OK status without presenting an untrusted proposal.
+A single JSON response containing a public status, assumptions, warnings, proposal and analysis objects, and compliance evidence. If constraints are infeasible, the response contains a minimum-relaxation proposal rather than forced trades. Invalid input or processing failure returns a stable non-OK status without presenting an untrusted proposal. With `--check-only`, the output is instead a schema-valid preflight report (`check_report`) carrying status, timestamp, assumptions, warnings, errors, and an empty trade list.
 
 ## 3. Main Data Flow
 
@@ -40,7 +40,7 @@ flowchart LR
     K --> L[JSON Response]
 ```
 
-A post-rounding constraint failure returns to Rounded Trade Generation for a deterministic repair attempt, followed by Feasibility Checking for a complete recheck. If no legal repair exists, the response is `INFEASIBLE`; it never bypasses compliance verification.
+A post-rounding constraint failure returns to Rounded Trade Generation for a deterministic repair attempt, followed by Feasibility Checking for a complete recheck. If no legal repair exists, the response is `INFEASIBLE`; it never bypasses compliance verification. Under `--check-only`, the flow stops after Data Normalization: constraint parsing, feasibility, optimization, and every later stage are skipped, and the preflight report is assembled and validated instead.
 
 ## 4. Modules
 
@@ -56,10 +56,10 @@ A post-rounding constraint failure returns to Rounded Trade Generation for a det
 | Risk and Pre/Post Metrics | Recalculate pre/post metrics, benchmark and sector deltas, and factor exposures — the post column from the rounded book that verification just rechecked | Round-trip books and market inputs → metrics, exposures, and one diagnostic per absent input | NumPy; no solver | Missing metric input, zero denominator, non-finite result, partial factor coverage |
 | Tax-Lot Analysis | Relieve the sold lots first-in-first-out and report realized gain/loss per lot; no tax is computed, because Hong Kong does not tax capital gains on share disposals | Rounded sells, cost lots, prices, portfolio as-of date → lot-level summary, or `PARTIAL`/`NOT_AVAILABLE` | Decimal calculations; the same relief the realized-gain cap uses | Missing or short cost lots |
 | Execution Planning | Recommend a funding-aware sequence, liquidity flags, and order types without executing anything | Rounded trades and supplied volume → sequence, flags, order notes, review flag | Normalized state and rounded trades | Liquidity evidence absent (flagged `UNKNOWN`, never liquid), no authorised order-type or pricing policy (so `LIMIT` with a null price) |
-| Pipeline Orchestrator | Wire the stages in fixed §4.0 precedence order and collect stage evidence into one response payload; map escaping stage exceptions to fixed failure statuses without echoing exception text | Four validated documents, injected clock, request ID → response payload | All stage modules; `serialization`; `logging_config` | Any stage failure (mapped per Agent.md §4.0 boundary enforcement) |
-| Output Validation and Serialization | Assemble stable JSON, validate its schema, and prevent non-finite or unverified output; the CLI boundary reads the four files with the size cap, writes the response to stdout, and logs one summary record to stderr | Internal response → public JSON response | Pydantic, JSON Schema, `importlib.resources` bundled schemas | Required field absent, invalid enum, NaN/Infinity, compliance evidence missing, unreadable or oversized input |
+| Pipeline Orchestrator | Wire the stages in fixed §4.0 precedence order and collect stage evidence into one response payload; map escaping stage exceptions to fixed failure statuses without echoing exception text; run the `--check-only` preflight (validation and normalization only, no objective parsing or solver) | Four validated documents, injected clock, request ID → response payload or preflight report payload | All stage modules; `serialization`; `logging_config` | Any stage failure (mapped per Agent.md §4.0 boundary enforcement) |
+| Output Validation and Serialization | Assemble stable JSON, validate it against the response schema (or the `check_report` schema under `--check-only`), and prevent non-finite or unverified output; the CLI boundary reads the four files with the size cap, writes the document to stdout, and logs one summary record to stderr | Internal response or preflight report → public JSON | Pydantic, JSON Schema, `importlib.resources` bundled schemas | Required field absent, invalid enum, NaN/Infinity, compliance evidence missing, unreadable or oversized input |
 
-The public orchestrator lives in `pipeline.py`: `run_pipeline` runs validation → normalization → constraint parsing/agreement → feasibility → optimization → discrete allocation → verification/repair → metrics and analysis → response assembly and returns a response dictionary without serializing. `api.py` owns the boundary side effects: file reads with `MAX_INPUT_BYTES`, serialization against the bundled schema, stdout output, the fixed fallback document with exit code 2, logging configuration, and the `validation_completed` summary record; pipeline stage records share that request id. `relaxation.py` owns the feasibility-relaxation search used by the infeasible branch. The orchestrator contains no financial formulas.
+The public orchestrator lives in `pipeline.py`: `run_pipeline` runs validation → normalization → constraint parsing/agreement → feasibility → optimization → discrete allocation → verification/repair → metrics and analysis → response assembly and returns a response dictionary without serializing; `run_preflight` stops after validation and normalization and assembles the `check_report` payload. `api.py` owns the boundary side effects: file reads with `MAX_INPUT_BYTES`, serialization against the bundled response or check-report schema, stdout output, the fixed fallback document with exit code 2, logging configuration, the `validation_completed` summary record, and the `--check-only` switch (`run_check_from_files` exposes the same preflight from four file paths); pipeline stage records share that request id. `relaxation.py` owns the feasibility-relaxation search used by the infeasible branch. The orchestrator contains no financial formulas.
 
 ## 5. External Libraries and Services
 
@@ -68,7 +68,7 @@ The public orchestrator lives in `pipeline.py`: `run_pipeline` runs validation �
 | Python 3.12–3.14 | Runtime range (`requires-python >=3.12,<3.15`); 3.14 is the development runtime |
 | PyPortfolioOpt 1.6.0 | Continuous optimization and discrete-allocation building blocks behind an internal adapter |
 | Pydantic 2.14.4 | Typed boundary and internal models |
-| JSON Schema 2020-12 / `jsonschema` 4.26.0 | Versioned contract validation; the five schemas ship inside the package and are mirrored byte-for-byte to `schemas/` |
+| JSON Schema 2020-12 / `jsonschema` 4.26.0 | Versioned contract validation; the six schemas (four input contracts, the rebalancing response, and the preflight check report) ship inside the package and are mirrored byte-for-byte to `schemas/` |
 | NumPy 2.5.5, pandas 3.1.1, SciPy 1.18.1 | Array, alignment, statistical, and numerical operations |
 | CVXPY 1.9.3 and installed open-source solvers | Optimization backend selected per supported problem |
 | pytest, Ruff, mypy, pip-audit; uv | Development verification and locked-environment build/install only |
@@ -114,4 +114,4 @@ UI, databases, cloud services, microservices, real-time feeds, broker APIs, auto
 
 ## 9. Release Scope and Known Limitations
 
-The published wheel and source distribution exclude `tests/` and agent tooling; git history retains the tests. Behavioural known limitations are owned by `Agent.md` §7 (no tax modelling, gross-proceeds gain summary, caller-supplied costs, supplied risk data, return-series sample size, fixed liquidity cutoff with no pricing policy, bounded relaxation search, illustrative exemplar). The user-facing summary lives in `README.md`.
+The published wheel and source distribution exclude `tests/` and agent tooling; git history retains the tests. Behavioural known limitations are owned by `Agent.md` §7 (no tax modelling, gross-proceeds gain summary, caller-supplied costs, derived risk inputs, return-series sample size, fixed liquidity cutoff with no pricing policy, bounded relaxation search, preflight stops before feasibility, illustrative exemplar). The user-facing summary lives in `README.md`.

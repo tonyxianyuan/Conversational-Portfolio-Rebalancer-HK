@@ -19,11 +19,13 @@ from pathlib import Path
 from portfolio_rebalancer.codes import ErrorCode
 from portfolio_rebalancer.logging_config import configure_logging, new_request_id
 from portfolio_rebalancer.models import Diagnostic
-from portfolio_rebalancer.pipeline import run_pipeline
+from portfolio_rebalancer.pipeline import run_pipeline, run_preflight
 from portfolio_rebalancer.serialization import (
     ResponseValidationError,
+    build_check_report,
     build_input_error_response,
     build_output_validation_failure_response,
+    serialize_check_report,
     serialize_response,
 )
 
@@ -67,6 +69,27 @@ _FIXED_FALLBACK_RESPONSE: dict[str, object] = {
 }
 _FIXED_FALLBACK_JSON = (
     json.dumps(_FIXED_FALLBACK_RESPONSE, indent=2, ensure_ascii=False) + "\n"
+)
+
+# Last-resort check report used only when even a preflight report would fail
+# its own schema, or when an unexpected exception escapes `--check-only`.
+_FIXED_CHECK_FALLBACK_RESPONSE: dict[str, object] = {
+    "mode": "check_only",
+    "status": "OUTPUT_VALIDATION_FAILED",
+    "data_timestamp": None,
+    "assumptions": [],
+    "warnings": [],
+    "errors": [
+        {
+            "code": str(ErrorCode.OUTPUT_VALIDATION_FAILED),
+            "message": "preflight validation failed and the fixed fallback was used",
+            "field_path": None,
+        }
+    ],
+    "proposed_trades": [],
+}
+_FIXED_CHECK_FALLBACK_JSON = (
+    json.dumps(_FIXED_CHECK_FALLBACK_RESPONSE, indent=2, ensure_ascii=False) + "\n"
 )
 
 
@@ -159,6 +182,15 @@ def _read_documents(
     return documents, errors
 
 
+def _render_check_payload(payload: dict[str, object]) -> tuple[str, int]:
+    """Validate and serialise a preflight report; a violation is degraded."""
+
+    try:
+        return serialize_check_report(payload), 0
+    except ResponseValidationError:
+        return _FIXED_CHECK_FALLBACK_JSON, 2
+
+
 def _render_payload(payload: dict[str, object]) -> tuple[str, int]:
     """Validate and serialise a response; a contract violation becomes a status.
 
@@ -202,6 +234,28 @@ def _respond(
         return _FIXED_FALLBACK_JSON, 2
 
 
+def _respond_check(
+    documents: dict[str, object],
+    *,
+    now: datetime | None,
+    request_id: str,
+) -> tuple[str, int]:
+    """Run the validation-and-normalization preflight; never raise past here."""
+
+    try:
+        payload = run_preflight(
+            portfolio_state=documents["portfolio_state"],
+            market_data=documents["market_data"],
+            user_objective=documents["user_objective"],
+            calculation_config=documents["calculation_config"],
+            now=now,
+            request_id=request_id,
+        )
+        return _render_check_payload(payload)
+    except Exception:  # noqa: BLE001 - last-resort boundary, see docstring
+        return _FIXED_CHECK_FALLBACK_JSON, 2
+
+
 def run_from_files(
     portfolio_state_path: Path,
     market_data_path: Path,
@@ -227,6 +281,43 @@ def run_from_files(
     return _respond(documents, now=now, request_id=active_request_id)[0]
 
 
+def run_check_from_files(
+    portfolio_state_path: Path,
+    market_data_path: Path,
+    user_objective_path: Path,
+    calculation_config_path: Path,
+    *,
+    max_input_bytes: int = MAX_INPUT_BYTES,
+    now: datetime | None = None,
+    request_id: str | None = None,
+) -> str:
+    """Read four JSON files and return a schema-valid preflight report string.
+
+    The preflight validates and normalizes the files and proposes no trades;
+    it does not solve, verify, or analyze. Read failures become the report's
+    ``INPUT_ERROR`` diagnostics.
+    """
+
+    active_request_id = request_id or new_request_id()
+    paths = {
+        "portfolio_state": portfolio_state_path,
+        "market_data": market_data_path,
+        "user_objective": user_objective_path,
+        "calculation_config": calculation_config_path,
+    }
+    documents, read_errors = _read_documents(paths, max_input_bytes)
+    if read_errors:
+        output, _ = _render_check_payload(
+            build_check_report(
+                status="INPUT_ERROR",
+                data_timestamp=None,
+                errors=read_errors,
+            )
+        )
+        return output
+    return _respond_check(documents, now=now, request_id=active_request_id)[0]
+
+
 def _argument_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         description=(
@@ -239,6 +330,14 @@ def _argument_parser() -> argparse.ArgumentParser:
     parser.add_argument("market_data", type=Path)
     parser.add_argument("user_objective", type=Path)
     parser.add_argument("calculation_config", type=Path)
+    parser.add_argument(
+        "--check-only",
+        action="store_true",
+        help=(
+            "validate and normalize the four files, print the diagnostics, "
+            "and stop without proposing trades"
+        ),
+    )
     return parser
 
 
@@ -303,9 +402,11 @@ def _log_completed(request_id: str, started: float, output: str) -> None:
 def main(argv: Sequence[str] | None = None) -> int:
     """Run the local CLI and always write JSON to stdout.
 
-    Exit codes: ``0`` when a contract-valid response was written (whatever its
-    status), ``2`` when even the failure response was rejected and the fixed
-    document had to be used.
+    With ``--check-only`` stdout carries a ``check_only`` preflight report
+    (schema ``check_report``) instead of a rebalancing response. Exit codes:
+    ``0`` when a contract-valid document was written (whatever its status),
+    ``2`` when even that document was rejected and the fixed fallback had to
+    be used.
     """
 
     configure_logging()
@@ -319,7 +420,20 @@ def main(argv: Sequence[str] | None = None) -> int:
         "calculation_config": args.calculation_config,
     }
     documents, read_errors = _read_documents(paths, MAX_INPUT_BYTES)
-    if read_errors:
+    if args.check_only:
+        if read_errors:
+            output, exit_code = _render_check_payload(
+                build_check_report(
+                    status="INPUT_ERROR",
+                    data_timestamp=None,
+                    errors=read_errors,
+                )
+            )
+        else:
+            output, exit_code = _respond_check(
+                documents, now=None, request_id=request_id
+            )
+    elif read_errors:
         output, exit_code = _render_payload(build_input_error_response(read_errors))
     else:
         output, exit_code = _respond(documents, now=None, request_id=request_id)

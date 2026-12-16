@@ -20,6 +20,7 @@ import pytest
 ROOT = Path(__file__).resolve().parents[2]
 SCHEMA_NAMES = {
     "calculation_config.schema.json",
+    "check_report.schema.json",
     "market_data.schema.json",
     "portfolio_state.schema.json",
     "rebalancing_response.schema.json",

@@ -60,6 +60,7 @@ from portfolio_rebalancer.optimization import build_problem, solve
 from portfolio_rebalancer.relaxation import propose, propose_unlocated
 from portfolio_rebalancer.serialization import (
     ResponseValidationError,
+    build_check_report,
     build_input_error_response,
     build_ok_response,
     build_pipeline_failure_response,
@@ -734,3 +735,158 @@ def _propose(
         field_paths=_field_paths(all_warnings),
     )
     return response
+
+
+def run_preflight(
+    *,
+    portfolio_state: object,
+    market_data: object,
+    user_objective: object,
+    calculation_config: object,
+    now: datetime | None = None,
+    request_id: str | None = None,
+) -> dict[str, object]:
+    """Validate and normalize one request without solving or proposing trades.
+
+    This is the ``--check-only`` preflight: boundary validation, then
+    normalization (freshness, reported-weight reconciliation, risk derivation,
+    and covariance-structure checks). It deliberately stops there — objective
+    text is not parsed, feasibility is not assessed, nothing is solved or
+    verified, and no analysis is computed — so a successful report means the
+    input files are structurally valid and normalizable, not that a proposal
+    exists. Stage records share one request id and carry counts, codes, and
+    field paths only, never input values.
+    """
+
+    active_request_id = request_id or new_request_id()
+    started = time.perf_counter()
+    try:
+        result = validate_inputs(
+            portfolio_state=portfolio_state,
+            market_data=market_data,
+            user_objective=user_objective,
+            calculation_config=calculation_config,
+        )
+    except (TypeError, ValueError) as error:
+        _emit(
+            active_request_id,
+            "stage_completed",
+            started,
+            stage="validation",
+            status="OUTPUT_VALIDATION_FAILED",
+            error_count=1,
+            error_class=type(error).__name__,
+        )
+        return build_check_report(
+            status="OUTPUT_VALIDATION_FAILED",
+            data_timestamp=None,
+            errors=(
+                Diagnostic(
+                    code=ErrorCode.OUTPUT_VALIDATION_FAILED,
+                    message=(
+                        "validation: a stage raised "
+                        f"{type(error).__name__}; no result is available and "
+                        "no trades are proposed"
+                    ),
+                    field_path=None,
+                ),
+            ),
+        )
+    if isinstance(result, InputError):
+        _emit(
+            active_request_id,
+            "stage_completed",
+            started,
+            stage="validation",
+            status="INPUT_ERROR",
+            document_count=4,
+            error_count=len(result.errors),
+            codes=_codes(result.errors),
+            field_paths=_field_paths(result.errors),
+        )
+        return build_check_report(
+            status="INPUT_ERROR",
+            data_timestamp=None,
+            errors=result.errors,
+        )
+
+    timestamp = earliest_timestamp(
+        result.portfolio_state.as_of, result.market_data.as_of
+    )
+    cost_assumptions = _cost_assumptions(result.calculation_config)
+    _emit(
+        active_request_id,
+        "stage_completed",
+        started,
+        stage="validation",
+        status="OK",
+        document_count=4,
+        error_count=0,
+        codes=[],
+        field_paths=[],
+    )
+
+    moment = now if now is not None else datetime.now(UTC)
+    if moment.tzinfo is None or moment.utcoffset() is None:
+        _emit(
+            active_request_id,
+            "stage_completed",
+            started,
+            stage="normalization",
+            status="INPUT_ERROR",
+            error_count=1,
+            codes=[ErrorCode.INVALID_CLOCK.value],
+            field_paths=[],
+        )
+        return build_check_report(
+            status="INPUT_ERROR",
+            data_timestamp=timestamp,
+            assumptions=cost_assumptions,
+            errors=(
+                Diagnostic(
+                    code=ErrorCode.INVALID_CLOCK,
+                    message="now must be timezone-aware",
+                    field_path=None,
+                ),
+            ),
+        )
+
+    started = time.perf_counter()
+    normalized = normalize(result, now=moment)
+    if isinstance(normalized, PipelineFailure):
+        _emit(
+            active_request_id,
+            "stage_completed",
+            started,
+            stage="normalization",
+            status=normalized.status,
+            warning_count=len(normalized.warnings),
+            error_count=len(normalized.diagnostics),
+            codes=_codes(normalized.diagnostics),
+            field_paths=_field_paths(normalized.diagnostics),
+        )
+        return build_check_report(
+            status=normalized.status,
+            data_timestamp=timestamp,
+            assumptions=cost_assumptions,
+            warnings=normalized.warnings,
+            errors=normalized.diagnostics,
+        )
+    _emit(
+        active_request_id,
+        "stage_completed",
+        started,
+        stage="normalization",
+        status="OK",
+        assumption_count=len(normalized.assumptions),
+        warning_count=len(normalized.warnings),
+        error_count=0,
+        codes=_codes(normalized.warnings),
+        field_paths=_field_paths(normalized.warnings),
+    )
+    return build_check_report(
+        status="OK",
+        data_timestamp=timestamp,
+        assumptions=(*cost_assumptions, *normalized.assumptions),
+        warnings=normalized.warnings,
+    )

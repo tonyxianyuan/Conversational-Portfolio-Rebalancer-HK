@@ -106,6 +106,24 @@ def test_standards_module_tree_lists_the_actual_modules_and_test_directories() -
         assert stale not in text
 
 
+def test_docs_describe_the_preflight_report_and_real_data_guide() -> None:
+    readme = _normalized(ROOT / "README.md")
+    agent = _normalized(ROOT / "Agent.md")
+    architecture = _normalized(ROOT / "Architecture.md")
+    examples = _normalized(ROOT / "examples" / "README.md")
+
+    assert "--check-only" in readme
+    assert "check_report.schema.json" in readme
+    assert "common rejection" not in readme.lower()
+    assert "### 4.10 Check-Only Preflight Report" in agent
+    assert "check_report.schema.json" in agent
+    assert "run_preflight" in architecture
+    assert "check_report" in architecture
+    assert "Preparing a file from a real market-data export" in examples
+    assert "split-adjusted" in examples
+    assert "--check-only" in examples
+
+
 def test_standards_names_the_schema_bundle_mirror_logging_and_checks() -> None:
     standards = _normalized(ROOT / "Engineering-Standards.md")
     assert "src/portfolio_rebalancer/schemas/" in standards
@@ -116,7 +134,7 @@ def test_standards_names_the_schema_bundle_mirror_logging_and_checks() -> None:
     schema_files = sorted(
         path.name for path in (SRC_DIR / "schemas").glob("*.schema.json")
     )
-    assert len(schema_files) == 5
+    assert len(schema_files) == 6
     response_schema = json.loads(
         (ROOT / "schemas" / "rebalancing_response.schema.json").read_text(
             encoding="utf-8"

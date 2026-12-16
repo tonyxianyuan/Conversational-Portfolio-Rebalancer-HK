@@ -19,6 +19,9 @@ money.
   status `OK`, `INFEASIBLE`, or a failure status (`INPUT_ERROR`,
   `DATA_INSUFFICIENT`, `OPTIMIZATION_FAILED`, `NUMERICAL_ERROR`,
   `OUTPUT_VALIDATION_FAILED`).
+- Preflight: `rebalance --check-only` validates and normalizes the same four
+  files and prints a report conforming to `check_report.schema.json` instead
+  of a proposal (see `examples/README.md`).
 - Hong Kong long-only equities in HKD: whole board lots for buys and
   whole-lot portions of sells (an odd-lot remainder may be sold), caller
   supplied transaction costs, hard constraints only, no capital-gains tax
@@ -48,6 +51,26 @@ written: the CLI used the fixed degraded fallback after an unexpected exception
 escaped, or after even the failure response failed schema validation; argparse
 also exits `2` for a malformed command line, printing usage instead of JSON.
 
+To validate and normalize the four files and see their diagnostics without
+asking for a proposal, add `--check-only`:
+
+```bash
+uv run rebalance --check-only \
+  examples/valid_minimal/portfolio_state.json \
+  examples/valid_minimal/market_data.json \
+  examples/valid_minimal/user_objective.json \
+  examples/valid_minimal/calculation_config.json
+```
+
+The preflight report uses `check_report.schema.json`: `mode` is `"check_only"`,
+`proposed_trades` is always empty, and `status` is `OK`, `INPUT_ERROR`,
+`DATA_INSUFFICIENT`, `NUMERICAL_ERROR`, or `OUTPUT_VALIDATION_FAILED`. `OK`
+means boundary validation and normalization succeeded (including any derived
+risk input); preflight never parses the objective or calls the solver, so it
+does not report `INFEASIBLE` or `OPTIMIZATION_FAILED` and does not promise a
+feasible proposal exists. Exit codes are the same, including the fixed
+fallback report with exit code `2` when even the report fails its schema.
+
 Build and install the wheel if you need the CLI outside the source tree:
 
 ```bash
@@ -59,7 +82,9 @@ rebalance <four JSON paths>
 ## Examples
 
 `examples/README.md` documents four synthetic fixture sets and their expected
-outcomes:
+outcomes, and includes a conformance guide for preparing the four files from a
+real market-data export (including split-adjusted prices and the risk-input
+options):
 
 | Fixture | Outcome |
 |---|---|
