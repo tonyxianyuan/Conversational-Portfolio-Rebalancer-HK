@@ -160,6 +160,7 @@ class PipelineFailure:
 
     status: PipelineStatus
     diagnostics: tuple[Diagnostic, ...]
+    warnings: tuple[Diagnostic, ...] = ()
 
 
 class BoundaryModel(BaseModel):

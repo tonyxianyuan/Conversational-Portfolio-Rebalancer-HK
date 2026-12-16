@@ -283,3 +283,46 @@ def test_soft_constraint_does_not_mask_other_document_errors() -> None:
 def test_format_error_types_map_to_invalid_field_format(error_type: str) -> None:
     assert _pydantic_error_code(error_type) == "INVALID_FIELD_FORMAT"
 
+
+
+def test_map_key_errors_do_not_put_the_client_key_in_the_field_path() -> None:
+    documents = _load_example("valid_minimal")
+    portfolio = _as_dict(documents["portfolio_state"])
+    benchmark = _as_dict(portfolio["benchmark"])
+    weights = _as_dict(benchmark["weights"])
+    weights["AAA"] = "oops"
+    result = validate_inputs(**documents)
+    assert isinstance(result, InputError)
+    error = next(
+        item for item in result.errors if item.field_path == "benchmark.weights"
+    )
+    assert "oops" in error.message
+
+    documents = _load_example("valid_minimal")
+    portfolio = _as_dict(documents["portfolio_state"])
+    benchmark = _as_dict(portfolio["benchmark"])
+    sector_exposures = _as_dict(benchmark["sector_exposures"])
+    sector_exposures["Technology"] = "oops"
+    result = validate_inputs(**documents)
+    assert isinstance(result, InputError)
+    error = next(
+        item
+        for item in result.errors
+        if item.field_path == "benchmark.sector_exposures"
+    )
+    assert "oops" in error.message
+
+    documents = _load_example("valid_minimal")
+    market = _as_dict(documents["market_data"])
+    series = _as_dict(market["return_series"])
+    rows = _as_list(series["rows"])
+    returns = _as_dict(_as_dict(rows[0])["returns"])
+    returns["AAA"] = "oops"
+    result = validate_inputs(**documents)
+    assert isinstance(result, InputError)
+    error = next(
+        item
+        for item in result.errors
+        if item.field_path == "return_series.rows[0].returns"
+    )
+    assert "oops" in error.message

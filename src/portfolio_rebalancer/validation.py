@@ -54,6 +54,34 @@ def _validator(schema_filename: str) -> Draft202012Validator:
     return Draft202012Validator(schema, format_checker=FormatChecker())
 
 
+def _public_path_parts(parts: Sequence[object]) -> list[object]:
+    """Drop a client-supplied map key from a diagnostic's field path.
+
+    ``benchmark.weights`` and ``benchmark.sector_exposures`` are keyed by
+    tickers and sector names, and ``return_series.rows[i].returns`` is keyed by
+    ticker. Those keys are input values: the message keeps them so the caller
+    can locate the field, while the path stops at the container because field
+    paths are logged.
+    """
+
+    public = list(parts)
+    for index, part in enumerate(public):
+        if (
+            part == "benchmark"
+            and index + 2 < len(public)
+            and public[index + 1] in {"weights", "sector_exposures"}
+        ):
+            return public[: index + 2]
+        if (
+            part == "return_series"
+            and index + 3 < len(public)
+            and public[index + 1] == "rows"
+            and public[index + 3] == "returns"
+        ):
+            return public[: index + 4]
+    return public
+
+
 def _format_field_path(parts: Sequence[object]) -> str | None:
     path = ""
     for part in parts:
@@ -183,7 +211,7 @@ def _schema_diagnostic(
     return Diagnostic(
         code=_schema_error_code(error),
         message=f"{document_name}: {error.message}",
-        field_path=_format_field_path(path_parts),
+        field_path=_format_field_path(_public_path_parts(path_parts)),
     )
 
 
@@ -220,7 +248,7 @@ def _pydantic_diagnostic(error: dict[str, object], document_name: str) -> Diagno
     return Diagnostic(
         code=_pydantic_error_code(error_type),
         message=f"{document_name}: {error['msg']}",
-        field_path=_format_field_path(path_parts),
+        field_path=_format_field_path(_public_path_parts(path_parts)),
     )
 
 

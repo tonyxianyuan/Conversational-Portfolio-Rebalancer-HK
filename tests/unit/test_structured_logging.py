@@ -14,7 +14,10 @@ from typing import Any
 import pytest
 
 from portfolio_rebalancer.api import main, run_from_files
-from portfolio_rebalancer.logging_config import configure_logging
+from portfolio_rebalancer.logging_config import (
+    _WHITELISTED_EXTRA_KEYS,
+    configure_logging,
+)
 
 ROOT = Path(__file__).resolve().parents[2]
 EXAMPLES_DIR = ROOT / "examples"
@@ -53,6 +56,21 @@ ALLOWED_KEYS = {
     "order_count",
     "error_class",
 }
+
+
+def test_allowed_keys_match_the_enforced_whitelist() -> None:
+    fixed = {
+        "ts",
+        "level",
+        "event",
+        "request_id",
+        "module",
+        "status",
+        "duration_ms",
+        "code",
+    }
+    expected = set(_WHITELISTED_EXTRA_KEYS) | fixed
+    assert expected == ALLOWED_KEYS
 
 
 def _paths(fixture: str) -> list[str]:

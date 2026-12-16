@@ -502,7 +502,11 @@ def normalize(
     covariance, covariance_warning = None, None
     covariance_result = _optional_covariance(validated, universe_result.tickers)
     if isinstance(covariance_result, PipelineFailure):
-        return covariance_result
+        return PipelineFailure(
+            status=covariance_result.status,
+            diagnostics=covariance_result.diagnostics,
+            warnings=tuple(warnings),
+        )
     covariance, covariance_warning = covariance_result
     if covariance_warning is not None:
         warnings.append(covariance_warning)

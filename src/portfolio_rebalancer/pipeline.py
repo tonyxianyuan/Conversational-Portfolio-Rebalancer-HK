@@ -50,6 +50,7 @@ from portfolio_rebalancer.models import (
     PipelineFailure,
     canonical_diagnostics,
 )
+from portfolio_rebalancer.money import to_decimal
 from portfolio_rebalancer.normalization import (
     ASSUMPTION_ZERO_COSTS,
     NormalizedState,
@@ -125,6 +126,7 @@ def _exception_failure(
     error: BaseException,
     data_timestamp: datetime | None,
     assumptions: Sequence[str],
+    warnings: Sequence[Diagnostic] = (),
     stage: str,
 ) -> dict[str, object]:
     """Map an unexpected stage exception to a fail-closed response.
@@ -150,6 +152,7 @@ def _exception_failure(
         ),
         data_timestamp=data_timestamp,
         assumptions=assumptions,
+        warnings=warnings,
     )
 
 
@@ -234,6 +237,7 @@ def run_pipeline(
         codes=[],
         field_paths=[],
     )
+    warnings_sink: list[Diagnostic] = []
     try:
         return _run_validated(
             result,
@@ -241,6 +245,7 @@ def run_pipeline(
             timestamp=timestamp,
             cost_assumptions=cost_assumptions,
             request_id=active_request_id,
+            warnings_sink=warnings_sink,
         )
     except ResponseValidationError as error:
         error_class = type(error).__name__
@@ -250,6 +255,7 @@ def run_pipeline(
             error=error,
             data_timestamp=timestamp,
             assumptions=cost_assumptions,
+            warnings=tuple(warnings_sink),
             stage="response assembly",
         )
     except ArithmeticError as error:
@@ -260,6 +266,7 @@ def run_pipeline(
             error=error,
             data_timestamp=timestamp,
             assumptions=cost_assumptions,
+            warnings=tuple(warnings_sink),
             stage="numerical processing",
         )
     except (TypeError, ValueError) as error:
@@ -270,6 +277,7 @@ def run_pipeline(
             error=error,
             data_timestamp=timestamp,
             assumptions=cost_assumptions,
+            warnings=tuple(warnings_sink),
             stage="response assembly",
         )
     _emit(
@@ -290,8 +298,13 @@ def _run_validated(
     timestamp: datetime | None,
     cost_assumptions: Sequence[str],
     request_id: str,
+    warnings_sink: list[Diagnostic],
 ) -> dict[str, object]:
-    """Run the stages after boundary validation for an accepted input set."""
+    """Run the stages after boundary validation for an accepted input set.
+
+    ``warnings_sink`` receives the normalization warnings as soon as they
+    exist, so an exception mapped later can still keep them on its response.
+    """
 
     # The text channel is a boundary check, so it runs before anything is
     # normalized: §4.0 ranks an ambiguous or conflicting request above every
@@ -374,6 +387,44 @@ def _run_validated(
         field_paths=[],
     )
 
+    # §4.0 rule 1 outranks every later rule: a request that contradicts itself
+    # is refused as input before normalization can fail on data or a matrix.
+    constraints = (
+        constraints_from_objective(result.user_objective) or parsed.constraints
+    )
+    started = time.perf_counter()
+    conflicts = exclusion_conflicts(
+        constraints,
+        tolerance=to_decimal(
+            result.calculation_config.numerical_tolerances.constraint
+        ),
+        field_path=(
+            "structured_constraints"
+            if result.user_objective.structured_constraints
+            else "text"
+        ),
+    )
+    if conflicts:
+        _emit(
+            request_id,
+            "stage_completed",
+            started,
+            stage="feasibility",
+            status="INPUT_ERROR",
+            constraint_count=len(constraints),
+            violation_count=0,
+            unknown_count=0,
+            error_count=len(conflicts),
+            codes=_codes(conflicts),
+            field_paths=_field_paths(conflicts),
+        )
+        return build_pipeline_failure_response(
+            status="INPUT_ERROR",
+            errors=conflicts,
+            data_timestamp=timestamp,
+            assumptions=cost_assumptions,
+        )
+
     moment = now if now is not None else datetime.now(UTC)
     if moment.tzinfo is None or moment.utcoffset() is None:
         # A naive clock would break every timestamp comparison downstream, so it
@@ -410,7 +461,7 @@ def _run_validated(
             started,
             stage="normalization",
             status=normalized.status,
-            warning_count=0,
+            warning_count=len(normalized.warnings),
             error_count=len(normalized.diagnostics),
             codes=_codes(normalized.diagnostics),
             field_paths=_field_paths(normalized.diagnostics),
@@ -420,6 +471,7 @@ def _run_validated(
             errors=normalized.diagnostics,
             data_timestamp=timestamp,
             assumptions=cost_assumptions,
+            warnings=normalized.warnings,
         )
     _emit(
         request_id,
@@ -433,49 +485,14 @@ def _run_validated(
         codes=_codes(normalized.warnings),
         field_paths=_field_paths(normalized.warnings),
     )
+    warnings_sink.extend(normalized.warnings)
 
-    constraints = (
-        constraints_from_objective(result.user_objective) or parsed.constraints
-    )
     context = build_context(
         normalized.portfolio,
         result,
         covariance=normalized.covariance,
     )
-    # §4.0 rule 1 outranks rule 2: a request that contradicts itself is refused
-    # as input, before the feasibility checks get to call it infeasible.
     started = time.perf_counter()
-    conflicts = exclusion_conflicts(
-        constraints,
-        tolerance=context.tolerance,
-        field_path=(
-            "structured_constraints"
-            if result.user_objective.structured_constraints
-            else "text"
-        ),
-    )
-    if conflicts:
-        _emit(
-            request_id,
-            "stage_completed",
-            started,
-            stage="feasibility",
-            status="INPUT_ERROR",
-            constraint_count=len(constraints),
-            violation_count=0,
-            unknown_count=0,
-            error_count=len(conflicts),
-            codes=_codes(conflicts),
-            field_paths=_field_paths(conflicts),
-        )
-        return build_pipeline_failure_response(
-            status="INPUT_ERROR",
-            errors=conflicts,
-            data_timestamp=timestamp,
-            assumptions=(*cost_assumptions, *normalized.assumptions),
-            warnings=normalized.warnings,
-        )
-
     report = assess_feasibility(constraints, context)
     feasibility_status = (
         "INFEASIBLE"
