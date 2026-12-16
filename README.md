@@ -11,7 +11,7 @@
 ![Tests](https://img.shields.io/badge/tests-793-2E7D32?style=flat-square)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg?style=flat-square)](LICENSE)
 
-> **Decision support only.** No order is sent, no broker is contacted, no performance is promised, and a human must review every proposal before acting on it.
+> **Decision support only.** Not investment, legal, or tax advice. No order is sent, no broker is contacted, no performance is promised, and a human must review every proposal before acting on it.
 
 ---
 
@@ -25,7 +25,7 @@ Most "AI portfolio" demos stop at a fluent paragraph. This project does the oppo
 - **Math in code.** Feasibility is proven analytically first. A convex optimiser finds continuous targets, a mixed-integer program rounds them into legal whole-lot trades net of fees, and every stated constraint is re-derived from the final rounded shares — never from the continuous weights.
 - **Evidence out.** One JSON document, validated against JSON Schema 2020-12, carries pre/post risk metrics, sector and factor tilts, FIFO lot-level gain/loss, liquidity flags, compliance buffers, and an `INFEASIBLE` path that proposes the smallest constraint relaxation instead of forcing a trade.
 
-There is no LLM call anywhere in the runtime path. The "conversational" layer is an auditable grammar, and the AI-engineering discipline lives in the contracts that govern the build: a behavioural contract (`Agent.md`), a module-boundary document (`Architecture.md`), and implementation standards (`Engineering-Standards.md`).
+There is no LLM call anywhere in the runtime path. The "conversational" layer is an auditable grammar, and the engineering discipline lives in the executable evidence: versioned JSON Schemas, deterministic tests, and a locked, reproducible build.
 
 ---
 
@@ -58,7 +58,7 @@ uv run rebalance \
 }
 ```
 
-### Output — abridged from `tests/golden/ok_valid_minimal.json`
+### Output — abridged from the pinned `OK` golden response
 
 The response is printed to `stdout`; structured logs go to `stderr`. Every key below matches the shipped golden file (synthetic fixture data, real engine output). Each metric object in the full response also carries `unit` and a `method` string naming its formula and data basis.
 
@@ -117,7 +117,7 @@ The response is printed to `stdout`; structured logs go to `stderr`. Every key b
 
 ### When the constraints cannot hold together
 
-From `tests/golden/infeasible_constraints.json` (`MIN_POSITION_WEIGHT(AAA) = 20%` and `MAX_POSITION_WEIGHT(AAA) = 10%`):
+From the pinned `INFEASIBLE` golden response (`MIN_POSITION_WEIGHT(AAA) = 20%` and `MAX_POSITION_WEIGHT(AAA) = 10%`):
 
 ```json
 {
@@ -366,9 +366,6 @@ Exit code `0` means a contract-valid document was printed (whatever its status);
 ├── scripts/
 │   ├── sync_schemas.py         # Regenerates root schemas/ from the packaged bundle
 │   └── check_reproducibility.py# Fresh venv, locked install, pip check, Ruff, mypy strict, pytest
-├── Agent.md                    # Behavioural contract: inputs, grammar, response contract, limitations
-├── Architecture.md             # Module responsibilities, data flow, design decisions
-├── Engineering-Standards.md    # Coding, testing, logging, and security rules
 ├── pyproject.toml              # Pinned dependencies, tool configuration, console script
 ├── uv.lock                     # Locked dependency graph
 ├── LICENSE                     # MIT
@@ -415,7 +412,7 @@ uv run rebalance --check-only \
   examples/valid_minimal/calculation_config.json
 ```
 
-This prints a `check_report` (`mode: "check_only"`, always `proposed_trades: []`): schema validation, normalization, and any risk-input derivation. It does not parse the objective or check feasibility.
+This prints a `check_report` conforming to `check_report.schema.json` (`mode: "check_only"`, always `proposed_trades: []`): schema validation, normalization, and any risk-input derivation. It does not parse the objective or check feasibility.
 
 ### Run the other fixtures
 
@@ -463,18 +460,19 @@ uv run python scripts/check_reproducibility.py         # clean locked environmen
 | Portfolio & market data | Four static JSON documents, schema-versioned; split-adjusted prices, board lots, sectors, factors, and return series supplied by the caller | No live feeds, no Excel import; the caller prepares files per `examples/README.md` | Import adapters (market-data APIs, CSV/Excel exports) that produce the same four contracts, with the existing validators untouched |
 | Tax & execution | FIFO lot relief, informational gain/loss (HK has no capital gains tax), caller-supplied statutory fee schedule, liquidity flags, `LIMIT` recommendations, SELL-before-BUY sequence | No tax modelling by design; no limit-price policy; no broker connectivity | Jurisdiction-specific tax modules where applicable; a configurable pricing policy for limit prices; brokerage execution behind an explicit human-approval gate |
 | Research & validation | 793 tests across unit, integration, regression, packaging, and golden suites; locked, reproducible environment check | Fixtures are synthetic and illustrative, not performance evidence | Backtesting engine for walk-forward evaluation of rebalancing policies, with transaction-cost and lot-size realism |
-| AI engineering process | Three versioned contract documents (`Agent.md`, `Architecture.md`, `Engineering-Standards.md`) govern behaviour, boundaries, and quality gates | More upfront documentation than a typical prototype | Keep contracts as the executable specification when the LLM-fronted interface is added |
+| AI engineering process | Versioned JSON Schemas, deterministic tests, and a locked reproducible environment act as the executable specification | More upfront validation and testing than a typical prototype | Keep the same contracts as the executable specification when the LLM-fronted interface is added |
 
-### Disclosed limitations (visible in the response where relevant)
+### Known limitations (visible in the response where relevant)
 
-- **No tax modelling.** Hong Kong does not tax capital gains on share disposals; `realized_gain_loss_summary` is informational, proceeds are gross trade notional, and no `estimated_tax_*` field exists.
+- **No tax modelling.** Hong Kong does not tax capital gains on share disposals; no tax estimate is modelled or reported as zero, and `realized_gain_loss_summary` is informational: proceeds are gross trade notional and no `estimated_tax_*` field exists.
 - **Caller-supplied costs.** No fee rate has a default; absent `transaction_costs` records a zero-cost assumption.
 - **Derived risk inputs.** Omitted correlation matrices and betas are derived only from complete rows of `return_series` (minimum two rows is a derivability floor, not a statistical guarantee); a derived beta outside `[-10, 10]` is refused rather than clipped.
-- **Short return series.** Sortino ratio and max drawdown are only as informative as the supplied series; the bundled fixture has four daily rows.
-- **Fixed liquidity cutoff and no pricing policy.** The 10% trade-to-20-day-average-volume threshold is a disclosed policy constant, and every recommendation is `LIMIT` with a `null` limit price.
-- **Bounded relaxation search.** Single-constraint changes and pairs are searched; when no single change or pair clears every violation, the proposal says so and proposes no value.
+- **Short return series.** Sortino ratio and max drawdown are only as informative as the supplied series; the bundled fixture has four daily rows, so its published ratios are arithmetically correct but statistically illustrative, not performance evidence.
+- **Fixed liquidity cutoff and no pricing policy.** The 10% trade-to-20-day-average-volume cutoff is a disclosed policy constant, and every recommendation is `LIMIT` with a `null` limit price.
+- **Bounded relaxation search.** The search considers single constraint changes and pairs, not larger combinations; when no single change or pair clears every violation, the proposal says so and proposes no value.
 - **Preflight is not a plan.** `--check-only` success does not imply the objective parses or a feasible proposal exists.
 - **US-style wash-sale rules are out of scope.** The engine targets Hong Kong long-only equities in HKD; short selling, leverage, derivatives, and multi-currency portfolios are not supported.
+- **Illustrative fixture.** A hand-written illustrative response exists only in the repository's development tests and is not shipped in the wheel or source distribution; it is not the result of a live run, and live outcomes are pinned to goldens from actual responses.
 
 ---
 
@@ -486,9 +484,6 @@ This project is for **educational and research purposes only**. It is a decision
 
 ## License & Documentation
 
-Licensed under the [MIT License](LICENSE). Runtime dependencies include Apache-2.0 licensed packages (for example `cvxpy`, `osqp`, `clarabel`), installed as separate distributions; see `LICENSE` and the packaging notes in the repository history for attribution details.
+Licensed under the [MIT License](LICENSE). Runtime dependencies include Apache-2.0 licensed packages (for example `cvxpy`, `osqp`, `clarabel`), installed as separate third-party distributions. The wheel and source distribution published from this repository bundle no binary or source from those packages, so no Apache-2.0 NOTICE is redistributed in the current artifacts. If a future artifact ever bundles, vendors, or ships a binary built from those projects, that artifact must reproduce their Apache-2.0 NOTICE and attribution, and this condition must be re-checked before such a release.
 
-- [`Agent.md`](Agent.md) — behavioural contract: schemas, grammar, status mapping, response fields
-- [`Architecture.md`](Architecture.md) — module boundaries, numerical reliability, security considerations
-- [`Engineering-Standards.md`](Engineering-Standards.md) — coding, testing, logging, and release rules
 - [`examples/README.md`](examples/README.md) — fixture guide and real-data conformance notes

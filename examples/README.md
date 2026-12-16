@@ -172,7 +172,7 @@ Optional:
 ### `user_objective.json`
 
 Required: `text`, an English sentence that must match the closed grammar and
-the exact unit markers in `Agent.md` §3.5 (`20%`, `0.8`, `HKD 500,000`,
+the exact unit markers its form requires (`20%`, `0.8`, `HKD 500,000`,
 `10 trades`), with `and`, commas, semicolons, and full stops separating
 clauses. Wording that expresses a preference or a vague quantity returns
 `INPUT_ERROR`; the parser never guesses.

@@ -699,7 +699,14 @@ def test_g13_root_schema_mirror_matches_the_packaged_bundle_byte_for_byte() -> N
 # ---------------------------------------------------------------------------
 
 
-def test_x1_contract_documents_are_tracked_and_the_plan_stays_local() -> None:
+def _local_document(name: str) -> str:
+    path = ROOT / name
+    if not path.is_file():
+        pytest.skip(f"{name} is local-only and absent from a public checkout")
+    return path.read_text(encoding="utf-8")
+
+
+def test_x1_contract_documents_and_the_plan_stay_local_and_untracked() -> None:
     result = subprocess.run(
         ["git", "ls-files"],
         cwd=ROOT,
@@ -708,10 +715,16 @@ def test_x1_contract_documents_are_tracked_and_the_plan_stays_local() -> None:
         check=True,
     )
     tracked = set(result.stdout.splitlines())
+    ignored = (ROOT / ".gitignore").read_text(encoding="utf-8")
 
-    for name in ("Agent.md", "Architecture.md", "Engineering-Standards.md"):
-        assert name in tracked
-    assert "Plan.md" not in tracked
+    for name in (
+        "Agent.md",
+        "Architecture.md",
+        "Engineering-Standards.md",
+        "Plan.md",
+    ):
+        assert name not in tracked
+        assert f"/{name}" in ignored
 
 
 def test_x2_output_validation_failure_has_its_own_code_and_minimal_response() -> None:
@@ -729,7 +742,7 @@ def test_x2_output_validation_failure_has_its_own_code_and_minimal_response() ->
 
 
 def test_x3_agent_document_defines_priority_order_as_evaluation_precedence() -> None:
-    agent = (ROOT / "Agent.md").read_text(encoding="utf-8")
+    agent = _local_document("Agent.md")
     assert '"Priority order" here means the fixed precedence' in agent
 
 
@@ -770,9 +783,11 @@ def test_x6_weights_and_metrics_round_half_even_money_rounds_half_up() -> None:
     assert round_money(Decimal("0.125"), 2) == Decimal("0.13")
     assert round_money(Decimal("-0.125"), 2) == Decimal("-0.13")
     assert round_measured(0.125, 2) == 0.12
-    agent = (ROOT / "Agent.md").read_text(encoding="utf-8")
-    assert "half-even" in agent
-    assert "half-up" in agent
+    agent_path = ROOT / "Agent.md"
+    if agent_path.is_file():
+        agent = agent_path.read_text(encoding="utf-8")
+        assert "half-even" in agent
+        assert "half-up" in agent
 
 
 def test_x7_pydantic_is_pinned_and_shape_errors_keep_precise_paths() -> None:
@@ -1199,5 +1214,7 @@ def test_a6_sortino_and_drawdown_use_only_the_four_supplied_periods() -> None:
     readme = " ".join((ROOT / "README.md").read_text(encoding="utf-8").split())
     assert "four daily rows" in readme
     assert "statistically illustrative" in readme
-    agent = " ".join((ROOT / "Agent.md").read_text(encoding="utf-8").split())
-    assert "shipped fixture has four daily rows" in agent
+    agent_path = ROOT / "Agent.md"
+    if agent_path.is_file():
+        agent = " ".join(agent_path.read_text(encoding="utf-8").split())
+        assert "shipped fixture has four daily rows" in agent

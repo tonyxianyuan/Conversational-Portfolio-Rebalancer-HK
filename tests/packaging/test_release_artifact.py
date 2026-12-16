@@ -1,8 +1,8 @@
 """Built artifacts ship the package and contracts, never tests or tooling.
 
-The release decision recorded in the versioned README and Agent.md is that the
-published artifact excludes ``tests/`` and agent tooling while git history
-retains them.
+The release decision recorded in the versioned README is that the published
+artifact excludes ``tests/``, agent tooling, and local-only contract documents
+while git history retains the tests.
 These tests unpack the built wheel and source distribution and check the
 listing entry by entry before it could be uploaded anywhere.
 """
@@ -31,15 +31,15 @@ SHARED_EXCLUDED_PREFIXES = (
     ".workbuddy/",
     ".claude/",
     ".codebuddy/",
+    "Agent.md",
+    "Architecture.md",
+    "Engineering-Standards.md",
     "Plan.md",
     ".venv/",
     "dist/",
 )
 SDIST_ALLOWED_TOP_LEVEL = {
     ".gitignore",
-    "Agent.md",
-    "Architecture.md",
-    "Engineering-Standards.md",
     "PKG-INFO",
     "README.md",
     "LICENSE",

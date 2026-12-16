@@ -3,12 +3,22 @@
 import json
 from pathlib import Path
 
+import pytest
+
 ROOT = Path(__file__).resolve().parents[2]
 SRC_DIR = ROOT / "src" / "portfolio_rebalancer"
+LOCAL_ONLY_DOCS = ("Agent.md", "Architecture.md", "Engineering-Standards.md")
 
 
 def _normalized(path: Path) -> str:
     return " ".join(path.read_text(encoding="utf-8").split())
+
+
+def _local_doc(name: str) -> Path:
+    path = ROOT / name
+    if not path.is_file():
+        pytest.skip(f"{name} is local-only and absent from a public checkout")
+    return path
 
 
 def _readme_text() -> str:
@@ -41,7 +51,7 @@ def test_readme_records_the_bundled_binary_notice_condition() -> None:
 
 
 def test_agent_document_has_an_explicit_known_limitations_section() -> None:
-    text = _normalized(ROOT / "Agent.md")
+    text = _normalized(_local_doc("Agent.md"))
     assert "## 7. Known Limitations" in text
     for phrase in (
         "No tax modelling.",
@@ -73,7 +83,7 @@ def test_readme_known_limitations_cover_every_disclosed_residual() -> None:
 
 
 def test_architecture_matches_the_implemented_module_boundaries() -> None:
-    text = _normalized(ROOT / "Architecture.md")
+    text = _normalized(_local_doc("Architecture.md"))
     for phrase in (
         "Pipeline Orchestrator",
         "lives in `pipeline.py`",
@@ -85,7 +95,7 @@ def test_architecture_matches_the_implemented_module_boundaries() -> None:
 
 
 def test_standards_module_tree_lists_the_actual_modules_and_test_directories() -> None:
-    text = (ROOT / "Engineering-Standards.md").read_text(encoding="utf-8")
+    text = _local_doc("Engineering-Standards.md").read_text(encoding="utf-8")
     assert "```text\nsrc/portfolio_rebalancer/" in text
     block = text.split("```text\nsrc/portfolio_rebalancer/", 1)[1].split("```", 1)[0]
     package_head = block.split("\nscripts/", 1)[0]
@@ -108,29 +118,29 @@ def test_standards_module_tree_lists_the_actual_modules_and_test_directories() -
 
 def test_docs_describe_the_preflight_report_and_real_data_guide() -> None:
     readme = _normalized(ROOT / "README.md")
-    agent = _normalized(ROOT / "Agent.md")
-    architecture = _normalized(ROOT / "Architecture.md")
     examples = _normalized(ROOT / "examples" / "README.md")
 
     assert "--check-only" in readme
     assert "check_report.schema.json" in readme
     assert "common rejection" not in readme.lower()
-    assert "### 4.10 Check-Only Preflight Report" in agent
-    assert "check_report.schema.json" in agent
-    assert "run_preflight" in architecture
-    assert "check_report" in architecture
     assert "Preparing a file from a real market-data export" in examples
     assert "split-adjusted" in examples
     assert "--check-only" in examples
+    for local_only in LOCAL_ONLY_DOCS:
+        assert local_only not in readme
+        assert local_only not in examples
+
+    if (ROOT / "Agent.md").is_file():
+        agent = _normalized(ROOT / "Agent.md")
+        assert "### 4.10 Check-Only Preflight Report" in agent
+        assert "check_report.schema.json" in agent
+    if (ROOT / "Architecture.md").is_file():
+        architecture = _normalized(ROOT / "Architecture.md")
+        assert "run_preflight" in architecture
+        assert "check_report" in architecture
 
 
 def test_standards_names_the_schema_bundle_mirror_logging_and_checks() -> None:
-    standards = _normalized(ROOT / "Engineering-Standards.md")
-    assert "src/portfolio_rebalancer/schemas/" in standards
-    assert "scripts/sync_schemas.py" in standards
-    assert "check_reproducibility.py" in standards
-    assert "logging_config.py" in standards
-
     schema_files = sorted(
         path.name for path in (SRC_DIR / "schemas").glob("*.schema.json")
     )
@@ -141,3 +151,10 @@ def test_standards_names_the_schema_bundle_mirror_logging_and_checks() -> None:
         )
     )
     assert response_schema["title"] == "rebalancing_response"
+
+    if (ROOT / "Engineering-Standards.md").is_file():
+        standards = _normalized(ROOT / "Engineering-Standards.md")
+        assert "src/portfolio_rebalancer/schemas/" in standards
+        assert "scripts/sync_schemas.py" in standards
+        assert "check_reproducibility.py" in standards
+        assert "logging_config.py" in standards
