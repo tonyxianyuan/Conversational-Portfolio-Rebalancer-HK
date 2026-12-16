@@ -28,7 +28,15 @@ GOLDEN_FILES = [
     "ok_valid_minimal.json",
     "documented_response_exemplar.json",
     "infeasible_constraints.json",
+    "input_error_invalid_input.json",
+    "data_insufficient_insufficient_data.json",
 ]
+LIVE_GOLDENS = (
+    ("valid_minimal", "ok_valid_minimal.json"),
+    ("infeasible_constraints", "infeasible_constraints.json"),
+    ("invalid_input", "input_error_invalid_input.json"),
+    ("insufficient_data", "data_insufficient_insufficient_data.json"),
+)
 EXAMPLES_DIR = ROOT / "examples"
 INPUT_FILENAMES = (
     "portfolio_state.json",
@@ -129,31 +137,45 @@ def test_duplicate_order_sequence_entry_is_rejected() -> None:
     assert errors, "order_sequence entries must be unique"
 
 
-def test_the_live_infeasible_response_matches_the_golden() -> None:
-    """The golden is the documented target, so drift from it must be deliberate."""
-
-    paths = tuple(
-        EXAMPLES_DIR / "infeasible_constraints" / name for name in INPUT_FILENAMES
+def test_input_error_golden_shape() -> None:
+    response = json.loads(
+        (GOLDEN_DIR / "input_error_invalid_input.json").read_text(encoding="utf-8")
     )
+    assert response["status"] == "INPUT_ERROR"
+    assert response["data_timestamp"] is None
+    assert response["proposed_trades"] == []
+    assert response["constraint_relaxation_proposal"] is None
+    assert {error["field_path"] for error in response["errors"]} == {
+        "positions[0].shares",
+        "base_currency",
+    }
+
+
+def test_data_insufficient_golden_shape() -> None:
+    response = json.loads(
+        (GOLDEN_DIR / "data_insufficient_insufficient_data.json").read_text(
+            encoding="utf-8"
+        )
+    )
+    assert response["status"] == "DATA_INSUFFICIENT"
+    assert response["data_timestamp"] == "2026-11-27T21:00:00Z"
+    assert response["proposed_trades"] == []
+    assert response["constraint_compliance_check"] is None
+    assert [error["code"] for error in response["errors"]] == ["MISSING_VOLATILITY"]
+
+
+@pytest.mark.parametrize(
+    ("fixture", "golden_name"), LIVE_GOLDENS, ids=[item[0] for item in LIVE_GOLDENS]
+)
+def test_the_live_response_matches_the_golden(fixture: str, golden_name: str) -> None:
+    """Generated goldens are pinned to the pipeline, so drift is deliberate."""
+
+    paths = tuple(EXAMPLES_DIR / fixture / name for name in INPUT_FILENAMES)
     live = json.loads(
         run_from_files(*paths, now=datetime(2026, 11, 27, 21, 0, tzinfo=UTC))
     )
     golden = json.loads(
-        (GOLDEN_DIR / "infeasible_constraints.json").read_text(encoding="utf-8")
-    )
-
-    assert live == golden
-
-
-def test_the_live_ok_response_matches_the_golden() -> None:
-    """The success golden is generated, so drift in it must be deliberate."""
-
-    paths = tuple(EXAMPLES_DIR / "valid_minimal" / name for name in INPUT_FILENAMES)
-    live = json.loads(
-        run_from_files(*paths, now=datetime(2026, 11, 27, 21, 0, tzinfo=UTC))
-    )
-    golden = json.loads(
-        (GOLDEN_DIR / "ok_valid_minimal.json").read_text(encoding="utf-8")
+        (GOLDEN_DIR / golden_name).read_text(encoding="utf-8")
     )
 
     assert live == golden

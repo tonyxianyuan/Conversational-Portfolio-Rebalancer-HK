@@ -1,0 +1,24 @@
+{
+  "status": "DATA_INSUFFICIENT",
+  "data_timestamp": "2026-11-27T21:00:00Z",
+  "assumptions": [
+    "Position weights are computed from unrounded market values and cash, before any serialization rounding."
+  ],
+  "warnings": [],
+  "proposed_trades": [],
+  "pre_post_metrics": null,
+  "sector_exposures_pre_post": null,
+  "factor_exposures": null,
+  "realized_gain_loss_summary": null,
+  "constraint_compliance_check": null,
+  "execution_notes": null,
+  "one_paragraph_rationale": "The request stopped before any rebalancing calculation with status DATA_INSUFFICIENT; no trades are proposed.",
+  "constraint_relaxation_proposal": null,
+  "errors": [
+    {
+      "code": "MISSING_VOLATILITY",
+      "message": "market_data.assets: annual volatility is missing for at least one universe asset, so the covariance matrix the objective needs was not built",
+      "field_path": "assets"
+    }
+  ]
+}

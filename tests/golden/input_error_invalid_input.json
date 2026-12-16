@@ -1,0 +1,27 @@
+{
+  "status": "INPUT_ERROR",
+  "data_timestamp": null,
+  "assumptions": [],
+  "warnings": [],
+  "proposed_trades": [],
+  "pre_post_metrics": null,
+  "sector_exposures_pre_post": null,
+  "factor_exposures": null,
+  "realized_gain_loss_summary": null,
+  "constraint_compliance_check": null,
+  "execution_notes": null,
+  "one_paragraph_rationale": "One or more input documents failed boundary validation; no rebalancing calculation was performed and no trades are proposed.",
+  "constraint_relaxation_proposal": null,
+  "errors": [
+    {
+      "code": "INVALID_FIELD_VALUE",
+      "message": "portfolio_state: 'HKD' was expected",
+      "field_path": "base_currency"
+    },
+    {
+      "code": "FIELD_VALUE_OUT_OF_RANGE",
+      "message": "portfolio_state: -5 is less than the minimum of 0",
+      "field_path": "positions[0].shares"
+    }
+  ]
+}
