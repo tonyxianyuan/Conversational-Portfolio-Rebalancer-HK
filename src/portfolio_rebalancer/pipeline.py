@@ -55,6 +55,7 @@ from portfolio_rebalancer.normalization import (
 from portfolio_rebalancer.optimization import build_problem, solve
 from portfolio_rebalancer.relaxation import propose, propose_unlocated
 from portfolio_rebalancer.serialization import (
+    ResponseValidationError,
     build_input_error_response,
     build_ok_response,
     build_pipeline_failure_response,
@@ -80,6 +81,41 @@ def _cost_assumptions(config: CalculationConfig) -> tuple[str, ...]:
     return ()
 
 
+def _exception_failure(
+    *,
+    status: str,
+    code: ErrorCode,
+    error: BaseException,
+    data_timestamp: datetime | None,
+    assumptions: Sequence[str],
+    stage: str,
+) -> dict[str, object]:
+    """Map an unexpected stage exception to a fail-closed response.
+
+    Only the exception class name is reported: an exception message can carry
+    client values (a ticker, an amount, objective text) and must never become
+    a response field. The traceback does not leave the process, and the caller
+    receives a stable public status with a diagnostic code. Local debugging
+    keeps the exception class name and the stage label.
+    """
+
+    return build_pipeline_failure_response(
+        status=status,
+        errors=(
+            Diagnostic(
+                code=code,
+                message=(
+                    f"{stage}: a stage raised {type(error).__name__}; no "
+                    "result is available and no trades are proposed"
+                ),
+                field_path=None,
+            ),
+        ),
+        data_timestamp=data_timestamp,
+        assumptions=assumptions,
+    )
+
+
 def run_pipeline(
     *,
     portfolio_state: object,
@@ -88,14 +124,36 @@ def run_pipeline(
     calculation_config: object,
     now: datetime | None = None,
 ) -> dict[str, object]:
-    """Run every stage for one request and return the response dictionary."""
+    """Run every stage for one request and return the response dictionary.
 
-    result = validate_inputs(
-        portfolio_state=portfolio_state,
-        market_data=market_data,
-        user_objective=user_objective,
-        calculation_config=calculation_config,
-    )
+    A stage's own contract failures are returned as response dictionaries by
+    the stage. An unexpected exception escaping a stage is mapped here to a
+    fixed public status without echoing its message or traceback:
+
+    - ``ResponseValidationError`` / ``ValueError`` / ``TypeError``: an
+      internal contract or assembly defect -> ``OUTPUT_VALIDATION_FAILED``;
+    - ``ArithmeticError`` (including decimal ``InvalidOperation`` and
+      ``OverflowError``): a failed numerical invariant -> ``NUMERICAL_ERROR``.
+
+    Neither mapping can produce an ``OK`` response or a trade list.
+    """
+
+    try:
+        result = validate_inputs(
+            portfolio_state=portfolio_state,
+            market_data=market_data,
+            user_objective=user_objective,
+            calculation_config=calculation_config,
+        )
+    except (TypeError, ValueError) as error:
+        return _exception_failure(
+            status="OUTPUT_VALIDATION_FAILED",
+            code=ErrorCode.OUTPUT_VALIDATION_FAILED,
+            error=error,
+            data_timestamp=None,
+            assumptions=(),
+            stage="validation",
+        )
     if isinstance(result, InputError):
         return build_input_error_response(result.errors)
 
@@ -103,6 +161,50 @@ def run_pipeline(
         result.portfolio_state.as_of, result.market_data.as_of
     )
     cost_assumptions = _cost_assumptions(result.calculation_config)
+    try:
+        return _run_validated(
+            result,
+            now=now,
+            timestamp=timestamp,
+            cost_assumptions=cost_assumptions,
+        )
+    except ResponseValidationError as error:
+        return _exception_failure(
+            status="OUTPUT_VALIDATION_FAILED",
+            code=ErrorCode.OUTPUT_VALIDATION_FAILED,
+            error=error,
+            data_timestamp=timestamp,
+            assumptions=cost_assumptions,
+            stage="response assembly",
+        )
+    except ArithmeticError as error:
+        return _exception_failure(
+            status="NUMERICAL_ERROR",
+            code=ErrorCode.METRIC_NOT_FINITE,
+            error=error,
+            data_timestamp=timestamp,
+            assumptions=cost_assumptions,
+            stage="numerical processing",
+        )
+    except (TypeError, ValueError) as error:
+        return _exception_failure(
+            status="OUTPUT_VALIDATION_FAILED",
+            code=ErrorCode.OUTPUT_VALIDATION_FAILED,
+            error=error,
+            data_timestamp=timestamp,
+            assumptions=cost_assumptions,
+            stage="response assembly",
+        )
+
+
+def _run_validated(
+    result: ValidatedInputs,
+    *,
+    now: datetime | None,
+    timestamp: datetime | None,
+    cost_assumptions: Sequence[str],
+) -> dict[str, object]:
+    """Run the stages after boundary validation for an accepted input set."""
 
     # The text channel is a boundary check, so it runs before anything is
     # normalized: §4.0 ranks an ambiguous or conflicting request above every

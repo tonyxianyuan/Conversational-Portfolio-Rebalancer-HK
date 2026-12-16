@@ -159,6 +159,47 @@ def _read_documents(
     return documents, errors
 
 
+def _render_payload(payload: dict[str, object]) -> tuple[str, int]:
+    """Validate and serialise a response; a contract violation becomes a status.
+
+    A first contract violation is answered by the minimal
+    ``OUTPUT_VALIDATION_FAILED`` response carrying the real contract paths; if
+    even that response is rejected, the fixed document is returned with exit
+    code 2 so the degraded path is visible.
+    """
+
+    try:
+        return serialize_response(payload), 0
+    except ResponseValidationError as error:
+        return _fallback_output(error)
+
+
+def _respond(
+    documents: dict[str, object],
+    *,
+    now: datetime | None,
+) -> tuple[str, int]:
+    """Run the pipeline and render its response; never raise past this point.
+
+    The pipeline maps known stage exceptions (arithmetic, contract, value) to
+    statuses. This final boundary catches anything else a future change might
+    raise and returns the schema-valid fixed fallback with exit code 2, so no
+    traceback reaches a caller and no exception message is echoed.
+    """
+
+    try:
+        payload = run_pipeline(
+            portfolio_state=documents["portfolio_state"],
+            market_data=documents["market_data"],
+            user_objective=documents["user_objective"],
+            calculation_config=documents["calculation_config"],
+            now=now,
+        )
+        return _render_payload(payload)
+    except Exception:  # noqa: BLE001 - last-resort boundary, see docstring
+        return _FIXED_FALLBACK_JSON, 2
+
+
 def run_from_files(
     portfolio_state_path: Path,
     market_data_path: Path,
@@ -178,16 +219,8 @@ def run_from_files(
     }
     documents, read_errors = _read_documents(paths, max_input_bytes)
     if read_errors:
-        return serialize_response(build_input_error_response(read_errors))
-
-    response = run_pipeline(
-        portfolio_state=documents["portfolio_state"],
-        market_data=documents["market_data"],
-        user_objective=documents["user_objective"],
-        calculation_config=documents["calculation_config"],
-        now=now,
-    )
-    return serialize_response(response)
+        return _render_payload(build_input_error_response(read_errors))[0]
+    return _respond(documents, now=now)[0]
 
 
 def _argument_parser() -> argparse.ArgumentParser:
@@ -275,21 +308,20 @@ def main(argv: Sequence[str] | None = None) -> int:
     request_id = new_request_id()
     started = time.perf_counter()
     args = _argument_parser().parse_args(argv)
-    try:
-        output = run_from_files(
-            args.portfolio_state,
-            args.market_data,
-            args.user_objective,
-            args.calculation_config,
-        )
-    except ResponseValidationError as error:
-        output, exit_code = _fallback_output(error)
-        _log_completed(request_id, started, output)
-        sys.stdout.write(output)
-        return exit_code
+    paths = {
+        "portfolio_state": args.portfolio_state,
+        "market_data": args.market_data,
+        "user_objective": args.user_objective,
+        "calculation_config": args.calculation_config,
+    }
+    documents, read_errors = _read_documents(paths, MAX_INPUT_BYTES)
+    if read_errors:
+        output, exit_code = _render_payload(build_input_error_response(read_errors))
+    else:
+        output, exit_code = _respond(documents, now=None)
     _log_completed(request_id, started, output)
     sys.stdout.write(output)
-    return 0
+    return exit_code
 
 
 if __name__ == "__main__":
