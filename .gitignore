@@ -1,4 +1,7 @@
-# Contract documents are versioned; the working plan stays local.
+# AI-facing contract documents stay local; none are published to the remote.
+/Agent.md
+/Architecture.md
+/Engineering-Standards.md
 /Plan.md
 
 # AI assistant instruction / working-state files
