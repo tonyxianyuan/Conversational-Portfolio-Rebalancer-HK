@@ -183,7 +183,7 @@ Every parsed clause is reduced to the canonical form `(type, target, value, unit
 
 ## 4. Response Contract
 
-Every response contains all keys below. On `OK`, proposal objects are populated subject to documented metric availability. On non-OK statuses, inapplicable objects may be `null`, arrays may be empty, and `errors` must explain the failure. No non-OK response may present trades as approved or executable.
+Every response contains all keys below. On `OK`, proposal objects are populated subject to documented metric availability. On non-OK statuses, inapplicable objects may be `null`, arrays may be empty, and `errors` must explain the failure. No non-OK response may present trades as approved or executable. Warnings produced before a stop (for example `STALE_DATA` or `REPORTED_WEIGHT_MISMATCH`) stay on a non-OK response unless the same condition is already stated in `errors`.
 
 | Key | Required content |
 |---|---|

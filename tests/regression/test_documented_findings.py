@@ -344,9 +344,8 @@ def test_r7_example_readme_has_no_us_dollar_or_wash_sale_wording() -> None:
     assert "USD" not in readme
     assert "wash" not in readme.lower()
 
-    plan = (ROOT / "Plan.md").read_text(encoding="utf-8")
-    deferred = plan.split("### Deferred", 1)[1].split("## 3.", 1)[0]
-    assert "multi-currency" in deferred
+    readme = " ".join((ROOT / "README.md").read_text(encoding="utf-8").split())
+    assert "multi-currency portfolios" in readme
 
 
 # ---------------------------------------------------------------------------

@@ -80,7 +80,9 @@ def test_ok_with_a_relaxation_proposal_is_rejected() -> None:
     response["constraint_relaxation_proposal"] = _infeasible()[
         "constraint_relaxation_proposal"
     ]
-    assert _errors(response)
+    errors = _errors(response)
+    assert errors
+    assert all("constraint_relaxation_proposal" in error for error in errors)
 
 
 @pytest.mark.parametrize(
@@ -122,6 +124,21 @@ def test_ok_without_a_stated_constraint_may_publish_no_checks() -> None:
     response = _ok()
     response["constraint_compliance_check"]["checks"] = []
     assert not _errors(response)
+
+
+@pytest.mark.parametrize("result", ["FAIL", "UNKNOWN"])
+def test_ok_with_a_check_that_did_not_pass_is_rejected(result: str) -> None:
+    response = _ok()
+    response["constraint_compliance_check"]["checks"][0]["result"] = result
+    assert _errors(response)
+
+
+def test_ok_with_a_check_not_rechecked_after_rounding_is_rejected() -> None:
+    response = _ok()
+    response["constraint_compliance_check"]["checks"][0][
+        "rechecked_after_rounding"
+    ] = False
+    assert _errors(response)
 
 
 def test_ok_without_human_review_is_rejected() -> None:
@@ -227,7 +244,6 @@ def test_infeasible_proposal_cannot_waive_user_approval() -> None:
 @pytest.mark.parametrize(
     "status",
     [
-        "OK",
         "INPUT_ERROR",
         "DATA_INSUFFICIENT",
         "OPTIMIZATION_FAILED",

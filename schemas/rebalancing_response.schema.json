@@ -98,7 +98,16 @@
             "type": "object",
             "properties": {
               "all_satisfied": {"const": true},
-              "rechecked_after_rounding": {"const": true}
+              "rechecked_after_rounding": {"const": true},
+              "checks": {
+                "type": "array",
+                "items": {
+                  "properties": {
+                    "result": {"const": "PASS"},
+                    "rechecked_after_rounding": {"const": true}
+                  }
+                }
+              }
             }
           },
           "execution_notes": {

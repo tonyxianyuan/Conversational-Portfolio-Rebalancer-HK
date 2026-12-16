@@ -168,7 +168,7 @@ The two contract codes are not interchangeable. `OUTPUT_VALIDATION_FAILED` means
 - Log field paths and counts rather than values for sensitive objects.
 - Do not log complete portfolios, tax lots, objective text, API keys, personal identifiers, diagnostic messages, or raw solver dumps by default.
 - Use one request ID across all modules; keep logs off the JSON stdout channel used for responses.
-- The implementation is `logging_config.py` (JSON formatter on stderr) plus `pipeline.py` stage events and the `api.py` `validation_completed` summary. Allowed keys are the fixed whitelist in `tests/unit/test_structured_logging.py`: timestamps, identifiers, statuses, durations, codes, field paths, counts, and exception class names only.
+- The implementation is `logging_config.py` (JSON formatter on stderr) plus `pipeline.py` stage events and the `api.py` `validation_completed` summary. The formatter emits its fixed fields plus only the extra keys whitelisted in `logging_config.py` (`_WHITELISTED_EXTRA_KEYS`), mirrored by `tests/unit/test_structured_logging.py`: timestamps, identifiers, statuses, durations, codes, field paths, counts, and exception class names only.
 
 **Project-specific example:** `{"event":"stage_completed","request_id":"req_123","stage":"verification","status":"OK","check_count":4,"trade_count":2,"field_paths":[]}` contains no holding or client value.
 

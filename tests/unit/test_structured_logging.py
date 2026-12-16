@@ -7,6 +7,7 @@ value in ``errors``) may appear.
 """
 
 import json
+import logging
 from pathlib import Path
 from typing import Any
 
@@ -218,3 +219,25 @@ def test_stage_records_are_counts_not_payloads(
     assert verification["codes"] == ["MISSING_VOLATILITY"]
     assert verification["field_paths"] == ["assets"]
     assert "annual volatility is missing" not in captured.err
+
+
+def test_formatter_drops_any_extra_key_outside_the_whitelist(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    configure_logging("INFO")
+    logging.getLogger("portfolio_rebalancer").info(
+        "probe",
+        extra={
+            "request_id": "req_probe",
+            "stage": "probe",
+            "ticker": "AAA",
+            "holding": {"AAA": 100},
+        },
+    )
+    captured = capsys.readouterr()
+    records = _records(captured.err)
+
+    assert len(records) == 1
+    assert records[0]["stage"] == "probe"
+    assert set(records[0]) <= ALLOWED_KEYS
+    assert "AAA" not in captured.err

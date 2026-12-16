@@ -1,7 +1,8 @@
 """Built artifacts ship the package and contracts, never tests or tooling.
 
-The release decision recorded in Plan.md section 3 is that the published
-artifact excludes ``tests/`` and agent tooling while git history retains them.
+The release decision recorded in the versioned README and Agent.md is that the
+published artifact excludes ``tests/`` and agent tooling while git history
+retains them.
 These tests unpack the built wheel and source distribution and check the
 listing entry by entry before it could be uploaded anywhere.
 """
@@ -51,7 +52,7 @@ SDIST_ALLOWED_TOP_LEVEL = {
 
 
 @pytest.fixture(scope="module")
-def artifacts() -> Iterator[tuple[list[str], list[str], str]]:
+def artifacts() -> Iterator[tuple[list[str], list[str], str, str]]:
     uv = shutil.which("uv")
     if uv is None:
         pytest.skip("uv is required to build the release artifacts")
@@ -78,6 +79,12 @@ def artifacts() -> Iterator[tuple[list[str], list[str], str]]:
                 name for name in wheel_names if name.endswith(".dist-info/METADATA")
             )
             metadata = archive.read(metadata_name).decode("utf-8")
+            entry_points_name = next(
+                name
+                for name in wheel_names
+                if name.endswith(".dist-info/entry_points.txt")
+            )
+            entry_points = archive.read(entry_points_name).decode("utf-8")
         with tarfile.open(sdists[0]) as archive:
             top_level = sdists[0].name.removesuffix(".tar.gz")
             sdist_names = sorted(
@@ -86,7 +93,7 @@ def artifacts() -> Iterator[tuple[list[str], list[str], str]]:
                 if member.name.startswith(f"{top_level}/")
                 and member.name != f"{top_level}/"
             )
-        yield wheel_names, sdist_names, metadata
+        yield wheel_names, sdist_names, metadata, entry_points
 
 
 def _assert_nothing_excluded(names: list[str]) -> None:
@@ -95,9 +102,9 @@ def _assert_nothing_excluded(names: list[str]) -> None:
 
 
 def test_wheel_ships_the_package_contracts_and_typing_marker(
-    artifacts: tuple[list[str], list[str], str],
+    artifacts: tuple[list[str], list[str], str, str],
 ) -> None:
-    wheel_names, _, metadata = artifacts
+    wheel_names, _, metadata, _ = artifacts
 
     _assert_nothing_excluded(wheel_names)
     assert "portfolio_rebalancer/py.typed" in wheel_names
@@ -115,10 +122,31 @@ def test_wheel_ships_the_package_contracts_and_typing_marker(
     assert any(name.endswith("dist-info/licenses/LICENSE") for name in wheel_names)
 
 
-def test_sdist_ships_sources_docs_examples_and_no_tests_or_tooling(
-    artifacts: tuple[list[str], list[str], str],
+def test_wheel_metadata_pins_the_python_range_dependencies_and_console_script(
+    artifacts: tuple[list[str], list[str], str, str],
 ) -> None:
-    _, sdist_names, _ = artifacts
+    _, _, metadata, entry_points = artifacts
+
+    assert "Requires-Python: <3.15,>=3.12" in metadata
+    for pin in (
+        "pyportfolioopt==1.6.0",
+        "pydantic==2.14.4",
+        "jsonschema==4.26.0",
+        "numpy==2.5.5",
+        "pandas==3.1.1",
+        "scipy==1.18.1",
+        "cvxpy==1.9.3",
+    ):
+        assert f"Requires-Dist: {pin}" in metadata
+    lines = [line.strip() for line in entry_points.splitlines()]
+    assert "[console_scripts]" in lines
+    assert "rebalance = portfolio_rebalancer.api:main" in lines
+
+
+def test_sdist_ships_sources_docs_examples_and_no_tests_or_tooling(
+    artifacts: tuple[list[str], list[str], str, str],
+) -> None:
+    _, sdist_names, _, _ = artifacts
 
     _assert_nothing_excluded(sdist_names)
     assert not any(name.startswith("tests") for name in sdist_names)

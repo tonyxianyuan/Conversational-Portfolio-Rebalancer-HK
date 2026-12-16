@@ -31,11 +31,13 @@ def test_readme_states_scope_and_is_not_investment_advice() -> None:
     assert "MIT" in normalized
 
 
-def test_plan_records_the_bundled_binary_notice_condition() -> None:
-    normalized = _normalized(ROOT / "Plan.md")
-    assert "Bundled-binary notice obligation (P5.4d)" in normalized
+def test_readme_records_the_bundled_binary_notice_condition() -> None:
+    normalized = _normalized(ROOT / "README.md")
     assert "Apache-2.0" in normalized
-    assert "only if a future artifact ever bundles" in normalized
+    assert "no Apache-2.0 NOTICE is redistributed" in normalized
+    assert "bundles, vendors, or ships a binary" in normalized
+    assert "must be re-checked before such a release" in normalized
+    assert "Plan.md" not in normalized
 
 
 def test_agent_document_has_an_explicit_known_limitations_section() -> None:

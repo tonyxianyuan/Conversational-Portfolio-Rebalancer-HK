@@ -177,10 +177,8 @@ def _schema_diagnostic(
         match = re.fullmatch(r"'([^']+)' is a required property", error.message)
         if match:
             path_parts.append(match.group(1))
-    elif error.validator == "additionalProperties":
-        match = re.search(r"\('([^']+)' was unexpected\)", error.message)
-        if match:
-            path_parts.append(match.group(1))
+    # The unexpected key is client text, and field paths are logged, so the
+    # path stops at the object that carried it; the message still names it.
 
     return Diagnostic(
         code=_schema_error_code(error),
@@ -215,6 +213,10 @@ def _pydantic_diagnostic(error: dict[str, object], document_name: str) -> Diagno
             field_path=_format_field_path([*path_parts, cause.field]),
         )
 
+    if error_type == "extra_forbidden" and path_parts:
+        # Pydantic appends the unexpected key name; it is client text and must
+        # not reach a logged field path.
+        path_parts.pop()
     return Diagnostic(
         code=_pydantic_error_code(error_type),
         message=f"{document_name}: {error['msg']}",

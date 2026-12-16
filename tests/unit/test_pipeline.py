@@ -118,3 +118,56 @@ def test_an_objective_without_hard_constraints_publishes_an_ok_with_no_checks() 
     assert all("satisfies every stated limit" not in text for text in rationales)
     assert "no hard constraints were stated" in response["one_paragraph_rationale"]
     assert "no limit was evaluated" in response["one_paragraph_rationale"]
+
+
+def test_missing_objective_outranks_contradictory_constraints() -> None:
+    documents = _documents("infeasible_constraints")
+    objective = documents["user_objective.json"]
+    assert isinstance(objective, dict)
+    del objective["objective_type"]
+    del objective["structured_constraints"]
+    response = cast(
+        dict[str, Any],
+        run_pipeline(
+            portfolio_state=documents["portfolio_state.json"],
+            market_data=documents["market_data.json"],
+            user_objective=objective,
+            calculation_config=documents["calculation_config.json"],
+            now=NOW,
+        ),
+    )
+
+    assert response["status"] == "INPUT_ERROR"
+    errors = response["errors"]
+    assert isinstance(errors, list)
+    assert [error["code"] for error in errors] == ["INVALID_FIELD_VALUE"]
+    assert "no objective" in errors[0]["message"]
+    assert response["proposed_trades"] == []
+    assert response["constraint_compliance_check"] is None
+    assert response["constraint_relaxation_proposal"] is None
+
+
+def test_normalization_warning_survives_a_later_feasibility_stop() -> None:
+    documents = _documents("valid_minimal")
+    documents["portfolio_state.json"]["positions"][0]["reported_weight"] = 0.9
+    documents["user_objective.json"] = _documents("infeasible_constraints")[
+        "user_objective.json"
+    ]
+    response = cast(
+        dict[str, Any],
+        run_pipeline(
+            portfolio_state=documents["portfolio_state.json"],
+            market_data=documents["market_data.json"],
+            user_objective=documents["user_objective.json"],
+            calculation_config=documents["calculation_config.json"],
+            now=NOW,
+        ),
+    )
+
+    assert response["status"] == "INFEASIBLE"
+    assert [warning["code"] for warning in response["warnings"]] == [
+        "REPORTED_WEIGHT_MISMATCH"
+    ]
+    assert response["warnings"][0]["field_path"] == "positions[0].reported_weight"
+    assert response["proposed_trades"] == []
+    assert response["constraint_relaxation_proposal"] is not None

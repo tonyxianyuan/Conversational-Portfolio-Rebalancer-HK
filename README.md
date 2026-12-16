@@ -43,8 +43,10 @@ uv run rebalance \
 
 The response is written to standard output; structured log records are written
 to standard error. Exit code `0` means a contract-valid response was printed
-(whatever its status); exit code `2` is reserved for the degraded fixed
-fallback used when even the failure response could not be validated.
+(whatever its status). Exit code `2` means no contract-valid response was
+written: the CLI used the fixed degraded fallback after an unexpected exception
+escaped, or after even the failure response failed schema validation; argparse
+also exits `2` for a malformed command line, printing usage instead of JSON.
 
 Build and install the wheel if you need the CLI outside the source tree:
 
@@ -113,7 +115,10 @@ and implementation rules in `Engineering-Standards.md`.
 ## License
 
 MIT — see `LICENSE`. Runtime dependencies include Apache-2.0 licensed
-packages (for example cvxpy, osqp, clarabel); they are installed as separate
-distributions and this repository's artifacts bundle no third-party binaries.
-See `Plan.md` section 3 for the recorded NOTICE condition that applies if a
-future artifact ever bundles them.
+packages (for example cvxpy, osqp, clarabel). They are installed as separate
+third-party distributions, and the wheel and source distribution published
+from this repository bundle no binary or source from them, so no Apache-2.0
+NOTICE is redistributed in the current artifacts. If a future artifact ever
+bundles, vendors, or ships a binary built from those projects, that artifact
+must reproduce their Apache-2.0 NOTICE and attribution, and this condition
+must be re-checked before such a release.

@@ -342,6 +342,38 @@ def _run_validated(
             assumptions=cost_assumptions,
         )
 
+    # §4.0 rule 1 also covers a request that states no objective: refuse it
+    # here, before normalization or feasibility can report a lower rule.
+    started = time.perf_counter()
+    objective = _stated_objective(result, parsed.objective_type)
+    if isinstance(objective, PipelineFailure):
+        _emit(
+            request_id,
+            "stage_completed",
+            started,
+            stage="objective_agreement",
+            status=objective.status,
+            error_count=len(objective.diagnostics),
+            codes=_codes(objective.diagnostics),
+            field_paths=_field_paths(objective.diagnostics),
+        )
+        return build_pipeline_failure_response(
+            status=objective.status,
+            errors=objective.diagnostics,
+            data_timestamp=timestamp,
+            assumptions=cost_assumptions,
+        )
+    _emit(
+        request_id,
+        "stage_completed",
+        started,
+        stage="objective_agreement",
+        status="OK",
+        error_count=0,
+        codes=[],
+        field_paths=[],
+    )
+
     moment = now if now is not None else datetime.now(UTC)
     if moment.tzinfo is None or moment.utcoffset() is None:
         # A naive clock would break every timestamp comparison downstream, so it
@@ -441,6 +473,7 @@ def _run_validated(
             errors=conflicts,
             data_timestamp=timestamp,
             assumptions=(*cost_assumptions, *normalized.assumptions),
+            warnings=normalized.warnings,
         )
 
     report = assess_feasibility(constraints, context)
@@ -475,22 +508,10 @@ def _run_validated(
             errors=report.diagnostics(),
             data_timestamp=timestamp,
             assumptions=(*cost_assumptions, *normalized.assumptions),
+            warnings=normalized.warnings,
             proposal=propose(constraints, context),
         )
 
-    started = time.perf_counter()
-    objective = _stated_objective(result, parsed.objective_type)
-    if isinstance(objective, PipelineFailure):
-        _emit(
-            request_id,
-            "stage_completed",
-            started,
-            stage="objective_agreement",
-            status=objective.status,
-            error_count=len(objective.diagnostics),
-            codes=_codes(objective.diagnostics),
-            field_paths=_field_paths(objective.diagnostics),
-        )
     return _propose(
         normalized,
         result,
@@ -559,18 +580,10 @@ def _propose(
     data_timestamp: datetime | None,
     assumptions: Sequence[str],
     warnings: Sequence[Diagnostic],
-    objective: ObjectiveType | PipelineFailure,
+    objective: ObjectiveType,
     request_id: str,
 ) -> dict[str, object]:
     """Solve, round, recheck, and answer — or say why no answer is owed."""
-
-    if isinstance(objective, PipelineFailure):
-        return build_pipeline_failure_response(
-            status=objective.status,
-            errors=objective.diagnostics,
-            data_timestamp=data_timestamp,
-            assumptions=assumptions,
-        )
 
     def resolve(
         candidate: tuple[ParsedConstraint, ...],
@@ -609,6 +622,7 @@ def _propose(
             errors=outcome.diagnostics,
             data_timestamp=data_timestamp,
             assumptions=assumptions,
+            warnings=warnings,
             proposal=(
                 propose(constraints, context) or propose_unlocated(constraints)
                 if outcome.status == "INFEASIBLE"
@@ -634,6 +648,7 @@ def _propose(
             errors=outcome.failure.diagnostics,
             data_timestamp=data_timestamp,
             assumptions=assumptions,
+            warnings=warnings,
             proposal=outcome.proposal,
         )
     assert isinstance(outcome, VerifiedProposal), outcome

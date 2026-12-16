@@ -99,7 +99,7 @@ def test_soft_constraint_returns_dedicated_stable_error() -> None:
         (
             "portfolio_state_unknown_risk_metric.json",
             "portfolio_state",
-            "reported_risk_metrics.not_a_metric",
+            "reported_risk_metrics",
         ),
     ],
 )

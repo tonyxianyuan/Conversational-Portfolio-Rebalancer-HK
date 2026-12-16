@@ -46,6 +46,35 @@ _RESERVED_ATTRIBUTES = frozenset(
 )
 
 
+# The complete set of non-fixed keys a structured record may carry. The
+# formatter drops anything else, so a stray ``extra`` value can never reach
+# stderr even if a future caller passes one: the whitelist is enforced here,
+# not only checked by the test suite.
+_WHITELISTED_EXTRA_KEYS = frozenset(
+    {
+        "assumption_count",
+        "check_count",
+        "codes",
+        "constraint_count",
+        "document_count",
+        "error_class",
+        "error_count",
+        "factor_count",
+        "field_paths",
+        "lot_count",
+        "metric_count",
+        "order_count",
+        "repair_count",
+        "sector_count",
+        "stage",
+        "trade_count",
+        "unknown_count",
+        "violation_count",
+        "warning_count",
+    }
+)
+
+
 def new_request_id() -> str:
     """Return a fresh request id that ties every log line of one call together."""
 
@@ -69,7 +98,11 @@ class JsonFormatter(logging.Formatter):
             "code": getattr(record, "code", None),
         }
         for key, value in record.__dict__.items():
-            if key not in _RESERVED_ATTRIBUTES and key not in payload:
+            if (
+                key in _WHITELISTED_EXTRA_KEYS
+                and key not in _RESERVED_ATTRIBUTES
+                and key not in payload
+            ):
                 payload[key] = value
         return json.dumps(payload, ensure_ascii=False, allow_nan=False)
 

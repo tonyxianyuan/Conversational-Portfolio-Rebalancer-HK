@@ -594,23 +594,32 @@ def build_pipeline_failure_response(
     errors: Sequence[Diagnostic],
     data_timestamp: datetime | None,
     assumptions: Sequence[str] = (),
+    warnings: Sequence[Diagnostic] = (),
     proposal: RelaxationProposal | None = None,
 ) -> dict[str, object]:
     """Build a non-OK response for a normalization, numerical, or feasibility stop.
 
     Assumptions still belong on a failure: a caller who receives an error may
     retry, and the cost assumption must not quietly disappear between the two
-    responses. ``proposal`` is only ever set for ``INFEASIBLE``, which §4.8 makes
+    responses. ``warnings`` produced by stages that already ran are kept for the
+    same reason: a stale-data or reported-weight warning stays a fact about the
+    request even when a later stage stops it. A warning whose condition the
+    errors already carry is dropped so one missing datum is not reported in both
+    channels. ``proposal`` is only ever set for ``INFEASIBLE``, which §4.8 makes
     the one status that explains how to proceed.
     """
 
     if not errors:
         raise ValueError("pipeline failures require at least one diagnostic")
+    error_codes = {item.code for item in errors}
+    kept_warnings = [
+        item for item in warnings if item.code not in error_codes
+    ]
     return _minimal_response(
         status=status,
         data_timestamp=data_timestamp,
         assumptions=list(assumptions),
-        warnings=[],
+        warnings=canonical_diagnostics(kept_warnings),
         errors=errors,
         proposal=build_relaxation_proposal(proposal),
         rationale=(
