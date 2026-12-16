@@ -1,0 +1,110 @@
+# Conversational Portfolio Rebalancer
+
+A local, JSON-based decision-support tool for rebalancing a long-only Hong Kong
+equity portfolio expressed in HKD. It reads four static JSON files, validates
+them against versioned JSON Schemas, and prints one schema-valid JSON response:
+either a whole-board-lot rebalancing proposal with pre/post risk analysis, or a
+precise status explaining why no proposal was produced.
+
+**Decision support only. Not investment, legal, or tax advice. No order is
+sent, no broker is contacted, and a human must review any proposal before
+acting on it.** The tool does not promise performance and does not manage
+money.
+
+## Scope
+
+- Inputs: `portfolio_state.json`, `market_data.json`, `user_objective.json`,
+  and `calculation_config.json` (see `schemas/`).
+- Output: one response conforming to `rebalancing_response.schema.json`, with
+  status `OK`, `INFEASIBLE`, or a failure status (`INPUT_ERROR`,
+  `DATA_INSUFFICIENT`, `OPTIMIZATION_FAILED`, `NUMERICAL_ERROR`,
+  `OUTPUT_VALIDATION_FAILED`).
+- Hong Kong long-only equities in HKD: whole board lots for buys and
+  whole-lot portions of sells (an odd-lot remainder may be sold), caller
+  supplied transaction costs, hard constraints only, no capital-gains tax
+  modelling, no short selling, leverage, derivatives, or multi-currency
+  portfolios.
+- Out of scope: user interfaces, databases, cloud services, broker
+  connectivity, automatic execution, market-data fetching, and any
+  free-form conversational LLM integration inside this package.
+
+## Install and run
+
+Requires Python 3.12–3.14 and `uv`.
+
+```bash
+uv sync --locked
+uv run rebalance \
+  examples/valid_minimal/portfolio_state.json \
+  examples/valid_minimal/market_data.json \
+  examples/valid_minimal/user_objective.json \
+  examples/valid_minimal/calculation_config.json
+```
+
+The response is written to standard output; structured log records are written
+to standard error. Exit code `0` means a contract-valid response was printed
+(whatever its status); exit code `2` is reserved for the degraded fixed
+fallback used when even the failure response could not be validated.
+
+Build and install the wheel if you need the CLI outside the source tree:
+
+```bash
+uv build
+uv pip install dist/portfolio_rebalancer-0.1.0-py3-none-any.whl
+rebalance <four JSON paths>
+```
+
+## Examples
+
+`examples/README.md` documents four synthetic fixture sets and their expected
+outcomes:
+
+| Fixture | Outcome |
+|---|---|
+| `valid_minimal` | `OK` with a rechecked whole-lot proposal |
+| `invalid_input` | `INPUT_ERROR` before any financial processing |
+| `infeasible_constraints` | `INFEASIBLE` with a minimum-relaxation proposal, no trades |
+| `insufficient_data` | `DATA_INSUFFICIENT` with the missing datum named in `errors` |
+
+## Known limitations
+
+- **Taxes:** Hong Kong does not tax capital gains, so `realized_gain_loss_summary`
+  is informational and no tax estimate is modelled or reported as zero.
+- **Costs:** transaction costs are caller-supplied and never defaulted; when no
+  cost configuration is supplied, a zero-cost assumption is recorded in
+  `assumptions`.
+- **Supplied risk data:** the current contract expects a validated 90-day
+  correlation matrix and a beta per asset. Deriving either from a return series
+  is deferred to Phase 6.
+- **Return-series sample size:** Sortino ratio and max drawdown are only as
+  informative as the supplied return series. The shipped fixture has four
+  daily rows, so its ratios are arithmetically correct but statistically
+  illustrative, not evidence of performance.
+- **Liquidity:** the 10% trade-to-20-day-average-volume cutoff is a disclosed
+  fixed policy constant, not a configuration field. Recommendations are
+  `LIMIT` orders with no limit price, because no pricing policy is defined.
+- **Feasibility search:** the minimum-relaxation search considers single
+  constraint changes and pairs, not larger combinations. When no single change
+  or pair clears every violation, the proposal says so and proposes no value.
+
+## Development
+
+```bash
+uv run ruff check src tests scripts
+uv run mypy src tests
+uv run pytest
+uv run python scripts/check_reproducibility.py   # fresh locked environment
+```
+
+Tests under `tests/` are development scaffolding and are excluded from the
+published wheel and source distribution; git history retains them. The
+behavioural contract lives in `Agent.md`, architecture in `Architecture.md`,
+and implementation rules in `Engineering-Standards.md`.
+
+## License
+
+MIT — see `LICENSE`. Runtime dependencies include Apache-2.0 licensed
+packages (for example cvxpy, osqp, clarabel); they are installed as separate
+distributions and this repository's artifacts bundle no third-party binaries.
+See `Plan.md` section 3 for the recorded NOTICE condition that applies if a
+future artifact ever bundles them.

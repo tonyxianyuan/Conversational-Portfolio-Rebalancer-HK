@@ -51,7 +51,7 @@ SDIST_ALLOWED_TOP_LEVEL = {
 
 
 @pytest.fixture(scope="module")
-def artifacts() -> Iterator[tuple[list[str], list[str]]]:
+def artifacts() -> Iterator[tuple[list[str], list[str], str]]:
     uv = shutil.which("uv")
     if uv is None:
         pytest.skip("uv is required to build the release artifacts")
@@ -74,6 +74,10 @@ def artifacts() -> Iterator[tuple[list[str], list[str]]]:
 
         with zipfile.ZipFile(wheels[0]) as archive:
             wheel_names = sorted(archive.namelist())
+            metadata_name = next(
+                name for name in wheel_names if name.endswith(".dist-info/METADATA")
+            )
+            metadata = archive.read(metadata_name).decode("utf-8")
         with tarfile.open(sdists[0]) as archive:
             top_level = sdists[0].name.removesuffix(".tar.gz")
             sdist_names = sorted(
@@ -82,7 +86,7 @@ def artifacts() -> Iterator[tuple[list[str], list[str]]]:
                 if member.name.startswith(f"{top_level}/")
                 and member.name != f"{top_level}/"
             )
-        yield wheel_names, sdist_names
+        yield wheel_names, sdist_names, metadata
 
 
 def _assert_nothing_excluded(names: list[str]) -> None:
@@ -91,9 +95,9 @@ def _assert_nothing_excluded(names: list[str]) -> None:
 
 
 def test_wheel_ships_the_package_contracts_and_typing_marker(
-    artifacts: tuple[list[str], list[str]],
+    artifacts: tuple[list[str], list[str], str],
 ) -> None:
-    wheel_names, _ = artifacts
+    wheel_names, _, metadata = artifacts
 
     _assert_nothing_excluded(wheel_names)
     assert "portfolio_rebalancer/py.typed" in wheel_names
@@ -106,18 +110,23 @@ def test_wheel_ships_the_package_contracts_and_typing_marker(
     }
     assert packaged_schemas == SCHEMA_NAMES
     assert not any(name.endswith(".md") for name in wheel_names)
+    assert "License-Expression: MIT" in metadata
+    assert "License-File: LICENSE" in metadata
+    assert any(name.endswith("dist-info/licenses/LICENSE") for name in wheel_names)
 
 
 def test_sdist_ships_sources_docs_examples_and_no_tests_or_tooling(
-    artifacts: tuple[list[str], list[str]],
+    artifacts: tuple[list[str], list[str], str],
 ) -> None:
-    _, sdist_names = artifacts
+    _, sdist_names, _ = artifacts
 
     _assert_nothing_excluded(sdist_names)
     assert not any(name.startswith("tests") for name in sdist_names)
     top_level = {name.split("/", 1)[0] for name in sdist_names}
     assert top_level <= SDIST_ALLOWED_TOP_LEVEL
     for required in (
+        "LICENSE",
+        "README.md",
         "pyproject.toml",
         "uv.lock",
         "examples/README.md",
