@@ -1,13 +1,16 @@
-"""Numerical validation of the supplied 90-day correlation matrix.
+"""Numerical validation and derivation of risk inputs.
 
-This stage checks structure only: square shape, symmetry, and a unit diagonal.
-Positive semi-definiteness is a separate gate because it needs an
-eigen-decomposition and its own tolerance, and mixing the two would let a shape
-failure be reported as a numerical one.
+The correlation-matrix checks cover structure only: square shape, symmetry, and
+a unit diagonal. Positive semi-definiteness is a separate gate because it needs
+an eigen-decomposition and its own tolerance, and mixing the two would let a
+shape failure be reported as a numerical one. This module also builds the
+covariance from volatilities and correlations and derives an omitted matrix or
+beta from a supplied simple-return series.
 
-Nothing here repairs a matrix. A rejected matrix is reported, never adjusted:
-a silently projected matrix would change the risk numbers the client sees
-without leaving a trace in the response.
+Nothing here repairs a matrix or clips a derived value. A rejected or
+underivable input is reported, never adjusted: a silently projected matrix
+would change the risk numbers the client sees without leaving a trace in the
+response.
 """
 
 from collections.abc import Sequence
