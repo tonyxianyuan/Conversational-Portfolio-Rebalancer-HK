@@ -1,4 +1,10 @@
-"""Local four-file entry point: inputs in, a schema-valid response out."""
+"""Local four-file entry point: inputs in, a schema-valid response out.
+
+This module owns the boundary side effects — reading the four JSON files with
+the input-size cap, validating the assembled response against the published
+schema, serialising it to stdout, and writing the one structured log record to
+stderr. The stage wiring lives in ``pipeline.py``.
+"""
 
 import argparse
 import json
@@ -7,63 +13,18 @@ import math
 import sys
 import time
 from collections.abc import Sequence
-from datetime import UTC, datetime
+from datetime import datetime
 from pathlib import Path
 
 from portfolio_rebalancer.codes import ErrorCode
-from portfolio_rebalancer.constraints import (
-    ParsedConstraint,
-    check_text_agreement,
-    parse_objective_text,
-)
-from portfolio_rebalancer.discrete import RoundedPortfolio, allocate
-from portfolio_rebalancer.execution import execution_plan
-from portfolio_rebalancer.feasibility import (
-    FeasibilityContext,
-    assess_feasibility,
-    build_context,
-    constraints_from_objective,
-    exclusion_conflicts,
-)
-from portfolio_rebalancer.gains import realized_gain_loss
-from portfolio_rebalancer.logging_config import (
-    configure_logging,
-    new_request_id,
-)
-from portfolio_rebalancer.metrics import (
-    analyse,
-    build_inputs,
-    post_trade_book,
-    pre_trade_book,
-)
-from portfolio_rebalancer.models import (
-    CalculationConfig,
-    Diagnostic,
-    ObjectiveType,
-    PipelineFailure,
-    canonical_diagnostics,
-)
-from portfolio_rebalancer.normalization import (
-    ASSUMPTION_ZERO_COSTS,
-    NormalizedState,
-    normalize,
-)
-from portfolio_rebalancer.optimization import build_problem, solve
-from portfolio_rebalancer.relaxation import propose, propose_unlocated
+from portfolio_rebalancer.logging_config import configure_logging, new_request_id
+from portfolio_rebalancer.models import Diagnostic
+from portfolio_rebalancer.pipeline import run_pipeline
 from portfolio_rebalancer.serialization import (
     ResponseValidationError,
     build_input_error_response,
-    build_ok_response,
     build_output_validation_failure_response,
-    build_pipeline_failure_response,
-    earliest_timestamp,
     serialize_response,
-)
-from portfolio_rebalancer.validation import InputError, ValidatedInputs, validate_inputs
-from portfolio_rebalancer.verification import (
-    RepairAbandoned,
-    VerifiedProposal,
-    verify_with_repair,
 )
 
 _LOGGER = logging.getLogger(__name__)
@@ -111,14 +72,6 @@ _FIXED_FALLBACK_JSON = (
 
 def _reject_non_finite_constant(value: str) -> float:
     raise ValueError(f"non-finite JSON number {value} is not allowed")
-
-
-def _cost_assumptions(config: CalculationConfig) -> tuple[str, ...]:
-    """Return the assumption a missing cost configuration implies."""
-
-    if config.transaction_costs is None:
-        return (ASSUMPTION_ZERO_COSTS,)
-    return ()
 
 
 def _parse_finite_float(value: str) -> float:
@@ -215,7 +168,7 @@ def run_from_files(
     max_input_bytes: int = MAX_INPUT_BYTES,
     now: datetime | None = None,
 ) -> str:
-    """Read four JSON files and return a schema-valid Phase 1 response."""
+    """Read four JSON files and return a schema-valid response string."""
 
     paths = {
         "portfolio_state": portfolio_state_path,
@@ -227,282 +180,22 @@ def run_from_files(
     if read_errors:
         return serialize_response(build_input_error_response(read_errors))
 
-    result = validate_inputs(
+    response = run_pipeline(
         portfolio_state=documents["portfolio_state"],
         market_data=documents["market_data"],
         user_objective=documents["user_objective"],
         calculation_config=documents["calculation_config"],
+        now=now,
     )
-    if isinstance(result, InputError):
-        return serialize_response(build_input_error_response(result.errors))
-
-    timestamp = earliest_timestamp(
-        result.portfolio_state.as_of,
-        result.market_data.as_of,
-    )
-    cost_assumptions = _cost_assumptions(result.calculation_config)
-
-    # The text channel is a boundary check, so it runs before anything is
-    # normalized: §4.0 ranks an ambiguous or conflicting request above every
-    # later rule.
-    parsed = parse_objective_text(
-        result.user_objective.text,
-        sector_names={asset.sector for asset in result.market_data.assets},
-        tickers=[asset.ticker for asset in result.market_data.assets],
-    )
-    if isinstance(parsed, PipelineFailure):
-        return serialize_response(
-            build_pipeline_failure_response(
-                status=parsed.status,
-                errors=parsed.diagnostics,
-                data_timestamp=timestamp,
-                assumptions=cost_assumptions,
-            )
-        )
-    disagreement = check_text_agreement(parsed, result.user_objective)
-    if disagreement is not None:
-        return serialize_response(
-            build_pipeline_failure_response(
-                status=disagreement.status,
-                errors=disagreement.diagnostics,
-                data_timestamp=timestamp,
-                assumptions=cost_assumptions,
-            )
-        )
-
-    moment = now if now is not None else datetime.now(UTC)
-    if moment.tzinfo is None or moment.utcoffset() is None:
-        # A naive clock would break every timestamp comparison downstream, so it
-        # is rejected here instead of being passed to normalization.
-        return serialize_response(
-            build_pipeline_failure_response(
-                status="INPUT_ERROR",
-                errors=(
-                    Diagnostic(
-                        code=ErrorCode.INVALID_CLOCK,
-                        message="now must be timezone-aware",
-                        field_path=None,
-                    ),
-                ),
-                data_timestamp=timestamp,
-                assumptions=cost_assumptions,
-            )
-        )
-
-    normalized = normalize(result, now=moment)
-    if isinstance(normalized, PipelineFailure):
-        return serialize_response(
-            build_pipeline_failure_response(
-                status=normalized.status,
-                errors=normalized.diagnostics,
-                data_timestamp=timestamp,
-                assumptions=cost_assumptions,
-            )
-        )
-
-    constraints = (
-        constraints_from_objective(result.user_objective) or parsed.constraints
-    )
-    context = build_context(
-        normalized.portfolio,
-        result,
-        covariance=normalized.covariance,
-    )
-    # §4.0 rule 1 outranks rule 2: a request that contradicts itself is refused
-    # as input, before the feasibility checks get to call it infeasible.
-    conflicts = exclusion_conflicts(
-        constraints,
-        tolerance=context.tolerance,
-        field_path=(
-            "structured_constraints"
-            if result.user_objective.structured_constraints
-            else "text"
-        ),
-    )
-    if conflicts:
-        return serialize_response(
-            build_pipeline_failure_response(
-                status="INPUT_ERROR",
-                errors=conflicts,
-                data_timestamp=timestamp,
-                assumptions=(*cost_assumptions, *normalized.assumptions),
-            )
-        )
-
-    report = assess_feasibility(constraints, context)
-    if report.violations or report.unknowns:
-        # §4.0: a proven contradiction (rule 2) outranks a constraint that
-        # cannot be evaluated (rule 3), so violations decide the status first.
-        return serialize_response(
-            build_pipeline_failure_response(
-                status="INFEASIBLE" if report.violations else "DATA_INSUFFICIENT",
-                errors=report.diagnostics(),
-                data_timestamp=timestamp,
-                assumptions=(*cost_assumptions, *normalized.assumptions),
-                proposal=propose(constraints, context),
-            )
-        )
-
-    return _propose(
-        normalized,
-        result,
-        constraints,
-        context,
-        data_timestamp=timestamp,
-        assumptions=(*cost_assumptions, *normalized.assumptions),
-        warnings=normalized.warnings,
-        objective=_stated_objective(result, parsed.objective_type),
-    )
-
-
-def _stated_objective(
-    result: ValidatedInputs,
-    parsed: ObjectiveType | None,
-) -> ObjectiveType | PipelineFailure:
-    """Return the objective both channels agree on, or refuse the request.
-
-    ``structured`` and ``text`` are two ways to say the same thing, so a
-    disagreement is a request that needs restating rather than a value to pick.
-    Choosing one silently would optimize an objective the caller may not have
-    meant, which is the failure mode §4.0 rule 1 exists to prevent.
-    """
-
-    structured = result.user_objective.objective_type
-    if structured is not None and parsed is not None and structured is not parsed:
-        return PipelineFailure(
-            status="INPUT_ERROR",
-            diagnostics=(
-                Diagnostic(
-                    code=ErrorCode.CONSTRAINT_TEXT_MISMATCH,
-                    message=(
-                        "user_objective: objective_type states "
-                        f"{structured.value} but the objective text states "
-                        f"{parsed.value}; the two channels must agree"
-                    ),
-                    field_path="objective_type",
-                ),
-            ),
-        )
-    chosen = structured if structured is not None else parsed
-    if chosen is None:
-        return PipelineFailure(
-            status="INPUT_ERROR",
-            diagnostics=(
-                Diagnostic(
-                    code=ErrorCode.INVALID_FIELD_VALUE,
-                    message=(
-                        "user_objective: no objective was stated in either "
-                        "objective_type or the objective text"
-                    ),
-                    field_path="objective_type",
-                ),
-            ),
-        )
-    return chosen
-
-
-def _propose(
-    normalized: NormalizedState,
-    result: ValidatedInputs,
-    constraints: Sequence[ParsedConstraint],
-    context: FeasibilityContext,
-    *,
-    data_timestamp: datetime | None,
-    assumptions: Sequence[str],
-    warnings: Sequence[Diagnostic],
-    objective: ObjectiveType | PipelineFailure,
-) -> str:
-    """Solve, round, recheck, and answer — or say why no answer is owed."""
-
-    if isinstance(objective, PipelineFailure):
-        return serialize_response(
-            build_pipeline_failure_response(
-                status=objective.status,
-                errors=objective.diagnostics,
-                data_timestamp=data_timestamp,
-                assumptions=assumptions,
-            )
-        )
-
-    def resolve(
-        candidate: tuple[ParsedConstraint, ...],
-    ) -> RoundedPortfolio | PipelineFailure:
-        """Run the whole chain for one candidate limit set."""
-
-        built = build_problem(normalized, result, candidate, objective)
-        if isinstance(built, PipelineFailure):
-            return built
-        solved = solve(built, result.calculation_config.optimization)
-        if isinstance(solved, PipelineFailure):
-            return solved
-        return allocate(normalized, result, solved, candidate)
-
-    outcome = verify_with_repair(normalized, result, constraints, resolve)
-    if isinstance(outcome, PipelineFailure):
-        # An INFEASIBLE verdict owes §4.8 an object even when the analytic
-        # search finds nothing to relax: a solver can prove limits clash where
-        # no single constraint look contradicts the data.
-        return serialize_response(
-            build_pipeline_failure_response(
-                status=outcome.status,
-                errors=outcome.diagnostics,
-                data_timestamp=data_timestamp,
-                assumptions=assumptions,
-                proposal=(
-                    propose(constraints, context) or propose_unlocated(constraints)
-                    if outcome.status == "INFEASIBLE"
-                    else None
-                ),
-            )
-        )
-    if isinstance(outcome, RepairAbandoned):
-        return serialize_response(
-            build_pipeline_failure_response(
-                status=outcome.failure.status,
-                errors=outcome.failure.diagnostics,
-                data_timestamp=data_timestamp,
-                assumptions=assumptions,
-                proposal=outcome.proposal,
-            )
-        )
-    assert isinstance(outcome, VerifiedProposal), outcome
-    repaired = (
-        " One stated limit was tightened by the amount the rounded book "
-        "overshot it and the target was solved again, which is what the "
-        "compliance check requires before a proposal may be issued."
-        if outcome.repairs
-        else ""
-    )
-    analysis = analyse(
-        pre_trade_book(normalized.portfolio),
-        post_trade_book(outcome.book),
-        build_inputs(normalized, result),
-    )
-    gains = realized_gain_loss(result, outcome.rounded)
-    return serialize_response(
-        build_ok_response(
-            trades=outcome.rounded.trades,
-            report=outcome.report,
-            data_timestamp=data_timestamp,
-            assumptions=(*assumptions,),
-            warnings=canonical_diagnostics(
-                (*warnings, *analysis.diagnostics, *gains.warnings)
-            ),
-            rounding=result.calculation_config.rounding,
-            analysis=analysis,
-            gains=gains,
-            execution=execution_plan(result, outcome.rounded),
-            objective=objective.value,
-            note=repaired,
-        )
-    )
+    return serialize_response(response)
 
 
 def _argument_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         description=(
-            "Validate four portfolio-rebalancing input files. In Phase 1, "
-            "valid inputs return an explicit DATA_INSUFFICIENT placeholder."
+            "Validate four portfolio-rebalancing input files and print one "
+            "schema-valid JSON response. Decision support only: no order is "
+            "sent."
         )
     )
     parser.add_argument("portfolio_state", type=Path)

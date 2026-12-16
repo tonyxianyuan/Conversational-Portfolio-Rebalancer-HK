@@ -7,7 +7,7 @@ from pathlib import Path
 import pytest
 from jsonschema import Draft202012Validator, FormatChecker
 
-from portfolio_rebalancer import api
+from portfolio_rebalancer import api, pipeline
 from portfolio_rebalancer.api import main, run_from_files
 from portfolio_rebalancer.codes import ErrorCode
 from portfolio_rebalancer.models import Diagnostic
@@ -232,7 +232,7 @@ def test_output_validation_failure_is_reported_instead_of_raised(
     def broken_response(*_: object, **__: object) -> dict[str, object]:
         return {"status": "OK"}
 
-    monkeypatch.setattr(api, "build_ok_response", broken_response)
+    monkeypatch.setattr(pipeline, "build_ok_response", broken_response)
 
     exit_code = api.main([str(path) for path in _paths("valid_minimal")])
     captured = capsys.readouterr()
