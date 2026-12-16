@@ -15,6 +15,8 @@ as a response dictionary rather than raised; nothing here prints, writes files,
 or reaches a broker.
 """
 
+import logging
+import time
 from collections.abc import Sequence
 from datetime import UTC, datetime
 
@@ -34,6 +36,7 @@ from portfolio_rebalancer.feasibility import (
     exclusion_conflicts,
 )
 from portfolio_rebalancer.gains import realized_gain_loss
+from portfolio_rebalancer.logging_config import new_request_id
 from portfolio_rebalancer.metrics import (
     analyse,
     build_inputs,
@@ -71,6 +74,40 @@ from portfolio_rebalancer.verification import (
     VerifiedProposal,
     verify_with_repair,
 )
+
+_LOGGER = logging.getLogger(__name__)
+
+
+def _codes(diagnostics: Sequence[Diagnostic]) -> list[str]:
+    """Return the distinct diagnostic codes for a log line, never messages."""
+
+    return sorted({item.code.value for item in diagnostics})
+
+
+def _field_paths(diagnostics: Sequence[Diagnostic]) -> list[str]:
+    """Return distinct field paths for a log line; paths carry no input values."""
+
+    return sorted(
+        {item.field_path for item in diagnostics if item.field_path is not None}
+    )
+
+
+def _emit(
+    request_id: str,
+    event: str,
+    started: float,
+    **fields: object,
+) -> None:
+    """Emit one structured stage record: ids, counts, codes and field paths only."""
+
+    _LOGGER.info(
+        event,
+        extra={
+            "request_id": request_id,
+            "duration_ms": round((time.perf_counter() - started) * 1000, 3),
+            **fields,
+        },
+    )
 
 
 def _cost_assumptions(config: CalculationConfig) -> tuple[str, ...]:
@@ -123,6 +160,7 @@ def run_pipeline(
     user_objective: object,
     calculation_config: object,
     now: datetime | None = None,
+    request_id: str | None = None,
 ) -> dict[str, object]:
     """Run every stage for one request and return the response dictionary.
 
@@ -135,9 +173,13 @@ def run_pipeline(
     - ``ArithmeticError`` (including decimal ``InvalidOperation`` and
       ``OverflowError``): a failed numerical invariant -> ``NUMERICAL_ERROR``.
 
-    Neither mapping can produce an ``OK`` response or a trade list.
+    Neither mapping can produce an ``OK`` response or a trade list. Every
+    stage record shares one request id and carries only counts, codes, and
+    field paths; no input value, message, or objective text reaches the log.
     """
 
+    active_request_id = request_id or new_request_id()
+    started = time.perf_counter()
     try:
         result = validate_inputs(
             portfolio_state=portfolio_state,
@@ -146,6 +188,15 @@ def run_pipeline(
             calculation_config=calculation_config,
         )
     except (TypeError, ValueError) as error:
+        _emit(
+            active_request_id,
+            "stage_completed",
+            started,
+            stage="validation",
+            status="OUTPUT_VALIDATION_FAILED",
+            error_count=1,
+            error_class=type(error).__name__,
+        )
         return _exception_failure(
             status="OUTPUT_VALIDATION_FAILED",
             code=ErrorCode.OUTPUT_VALIDATION_FAILED,
@@ -155,21 +206,45 @@ def run_pipeline(
             stage="validation",
         )
     if isinstance(result, InputError):
+        _emit(
+            active_request_id,
+            "stage_completed",
+            started,
+            stage="validation",
+            status="INPUT_ERROR",
+            document_count=4,
+            error_count=len(result.errors),
+            codes=_codes(result.errors),
+            field_paths=_field_paths(result.errors),
+        )
         return build_input_error_response(result.errors)
 
     timestamp = earliest_timestamp(
         result.portfolio_state.as_of, result.market_data.as_of
     )
     cost_assumptions = _cost_assumptions(result.calculation_config)
+    _emit(
+        active_request_id,
+        "stage_completed",
+        started,
+        stage="validation",
+        status="OK",
+        document_count=4,
+        error_count=0,
+        codes=[],
+        field_paths=[],
+    )
     try:
         return _run_validated(
             result,
             now=now,
             timestamp=timestamp,
             cost_assumptions=cost_assumptions,
+            request_id=active_request_id,
         )
     except ResponseValidationError as error:
-        return _exception_failure(
+        error_class = type(error).__name__
+        response = _exception_failure(
             status="OUTPUT_VALIDATION_FAILED",
             code=ErrorCode.OUTPUT_VALIDATION_FAILED,
             error=error,
@@ -178,7 +253,8 @@ def run_pipeline(
             stage="response assembly",
         )
     except ArithmeticError as error:
-        return _exception_failure(
+        error_class = type(error).__name__
+        response = _exception_failure(
             status="NUMERICAL_ERROR",
             code=ErrorCode.METRIC_NOT_FINITE,
             error=error,
@@ -187,7 +263,8 @@ def run_pipeline(
             stage="numerical processing",
         )
     except (TypeError, ValueError) as error:
-        return _exception_failure(
+        error_class = type(error).__name__
+        response = _exception_failure(
             status="OUTPUT_VALIDATION_FAILED",
             code=ErrorCode.OUTPUT_VALIDATION_FAILED,
             error=error,
@@ -195,6 +272,15 @@ def run_pipeline(
             assumptions=cost_assumptions,
             stage="response assembly",
         )
+    _emit(
+        active_request_id,
+        "stage_failed",
+        started,
+        stage="exception_mapping",
+        status=response["status"],
+        error_class=error_class,
+    )
+    return response
 
 
 def _run_validated(
@@ -203,18 +289,31 @@ def _run_validated(
     now: datetime | None,
     timestamp: datetime | None,
     cost_assumptions: Sequence[str],
+    request_id: str,
 ) -> dict[str, object]:
     """Run the stages after boundary validation for an accepted input set."""
 
     # The text channel is a boundary check, so it runs before anything is
     # normalized: §4.0 ranks an ambiguous or conflicting request above every
     # later rule.
+    started = time.perf_counter()
     parsed = parse_objective_text(
         result.user_objective.text,
         sector_names={asset.sector for asset in result.market_data.assets},
         tickers=[asset.ticker for asset in result.market_data.assets],
     )
     if isinstance(parsed, PipelineFailure):
+        _emit(
+            request_id,
+            "stage_completed",
+            started,
+            stage="objective_text",
+            status=parsed.status,
+            constraint_count=0,
+            error_count=len(parsed.diagnostics),
+            codes=_codes(parsed.diagnostics),
+            field_paths=_field_paths(parsed.diagnostics),
+        )
         return build_pipeline_failure_response(
             status=parsed.status,
             errors=parsed.diagnostics,
@@ -222,6 +321,19 @@ def _run_validated(
             assumptions=cost_assumptions,
         )
     disagreement = check_text_agreement(parsed, result.user_objective)
+    stage_status = "OK" if disagreement is None else disagreement.status
+    stage_errors = () if disagreement is None else disagreement.diagnostics
+    _emit(
+        request_id,
+        "stage_completed",
+        started,
+        stage="objective_text",
+        status=stage_status,
+        constraint_count=len(parsed.constraints),
+        error_count=len(stage_errors),
+        codes=_codes(stage_errors),
+        field_paths=_field_paths(stage_errors),
+    )
     if disagreement is not None:
         return build_pipeline_failure_response(
             status=disagreement.status,
@@ -234,6 +346,16 @@ def _run_validated(
     if moment.tzinfo is None or moment.utcoffset() is None:
         # A naive clock would break every timestamp comparison downstream, so it
         # is rejected here instead of being passed to normalization.
+        _emit(
+            request_id,
+            "stage_completed",
+            started,
+            stage="normalization",
+            status="INPUT_ERROR",
+            error_count=1,
+            codes=[ErrorCode.INVALID_CLOCK.value],
+            field_paths=[],
+        )
         return build_pipeline_failure_response(
             status="INPUT_ERROR",
             errors=(
@@ -247,14 +369,38 @@ def _run_validated(
             assumptions=cost_assumptions,
         )
 
+    started = time.perf_counter()
     normalized = normalize(result, now=moment)
     if isinstance(normalized, PipelineFailure):
+        _emit(
+            request_id,
+            "stage_completed",
+            started,
+            stage="normalization",
+            status=normalized.status,
+            warning_count=0,
+            error_count=len(normalized.diagnostics),
+            codes=_codes(normalized.diagnostics),
+            field_paths=_field_paths(normalized.diagnostics),
+        )
         return build_pipeline_failure_response(
             status=normalized.status,
             errors=normalized.diagnostics,
             data_timestamp=timestamp,
             assumptions=cost_assumptions,
         )
+    _emit(
+        request_id,
+        "stage_completed",
+        started,
+        stage="normalization",
+        status="OK",
+        assumption_count=len(normalized.assumptions),
+        warning_count=len(normalized.warnings),
+        error_count=0,
+        codes=_codes(normalized.warnings),
+        field_paths=_field_paths(normalized.warnings),
+    )
 
     constraints = (
         constraints_from_objective(result.user_objective) or parsed.constraints
@@ -266,6 +412,7 @@ def _run_validated(
     )
     # §4.0 rule 1 outranks rule 2: a request that contradicts itself is refused
     # as input, before the feasibility checks get to call it infeasible.
+    started = time.perf_counter()
     conflicts = exclusion_conflicts(
         constraints,
         tolerance=context.tolerance,
@@ -276,6 +423,19 @@ def _run_validated(
         ),
     )
     if conflicts:
+        _emit(
+            request_id,
+            "stage_completed",
+            started,
+            stage="feasibility",
+            status="INPUT_ERROR",
+            constraint_count=len(constraints),
+            violation_count=0,
+            unknown_count=0,
+            error_count=len(conflicts),
+            codes=_codes(conflicts),
+            field_paths=_field_paths(conflicts),
+        )
         return build_pipeline_failure_response(
             status="INPUT_ERROR",
             errors=conflicts,
@@ -284,17 +444,53 @@ def _run_validated(
         )
 
     report = assess_feasibility(constraints, context)
+    feasibility_status = (
+        "INFEASIBLE"
+        if report.violations
+        else "DATA_INSUFFICIENT"
+        if report.unknowns
+        else "OK"
+    )
+    feasibility_errors = (
+        report.diagnostics() if report.violations or report.unknowns else ()
+    )
+    _emit(
+        request_id,
+        "stage_completed",
+        started,
+        stage="feasibility",
+        status=feasibility_status,
+        constraint_count=len(constraints),
+        violation_count=len(report.violations),
+        unknown_count=len(report.unknowns),
+        error_count=len(feasibility_errors),
+        codes=_codes(feasibility_errors),
+        field_paths=_field_paths(feasibility_errors),
+    )
     if report.violations or report.unknowns:
         # §4.0: a proven contradiction (rule 2) outranks a constraint that
         # cannot be evaluated (rule 3), so violations decide the status first.
         return build_pipeline_failure_response(
-            status="INFEASIBLE" if report.violations else "DATA_INSUFFICIENT",
+            status=feasibility_status,
             errors=report.diagnostics(),
             data_timestamp=timestamp,
             assumptions=(*cost_assumptions, *normalized.assumptions),
             proposal=propose(constraints, context),
         )
 
+    started = time.perf_counter()
+    objective = _stated_objective(result, parsed.objective_type)
+    if isinstance(objective, PipelineFailure):
+        _emit(
+            request_id,
+            "stage_completed",
+            started,
+            stage="objective_agreement",
+            status=objective.status,
+            error_count=len(objective.diagnostics),
+            codes=_codes(objective.diagnostics),
+            field_paths=_field_paths(objective.diagnostics),
+        )
     return _propose(
         normalized,
         result,
@@ -303,7 +499,8 @@ def _run_validated(
         data_timestamp=timestamp,
         assumptions=(*cost_assumptions, *normalized.assumptions),
         warnings=normalized.warnings,
-        objective=_stated_objective(result, parsed.objective_type),
+        objective=objective,
+        request_id=request_id,
     )
 
 
@@ -363,6 +560,7 @@ def _propose(
     assumptions: Sequence[str],
     warnings: Sequence[Diagnostic],
     objective: ObjectiveType | PipelineFailure,
+    request_id: str,
 ) -> dict[str, object]:
     """Solve, round, recheck, and answer — or say why no answer is owed."""
 
@@ -387,8 +585,22 @@ def _propose(
             return solved
         return allocate(normalized, result, solved, candidate)
 
+    started = time.perf_counter()
     outcome = verify_with_repair(normalized, result, constraints, resolve)
     if isinstance(outcome, PipelineFailure):
+        _emit(
+            request_id,
+            "stage_completed",
+            started,
+            stage="verification",
+            status=outcome.status,
+            trade_count=0,
+            check_count=0,
+            repair_count=0,
+            error_count=len(outcome.diagnostics),
+            codes=_codes(outcome.diagnostics),
+            field_paths=_field_paths(outcome.diagnostics),
+        )
         # An INFEASIBLE verdict owes §4.8 an object even when the analytic
         # search finds nothing to relax: a solver can prove limits clash where
         # no single constraint look contradicts the data.
@@ -404,6 +616,19 @@ def _propose(
             ),
         )
     if isinstance(outcome, RepairAbandoned):
+        _emit(
+            request_id,
+            "stage_completed",
+            started,
+            stage="verification",
+            status=outcome.failure.status,
+            trade_count=0,
+            check_count=0,
+            repair_count=0,
+            error_count=len(outcome.failure.diagnostics),
+            codes=_codes(outcome.failure.diagnostics),
+            field_paths=_field_paths(outcome.failure.diagnostics),
+        )
         return build_pipeline_failure_response(
             status=outcome.failure.status,
             errors=outcome.failure.diagnostics,
@@ -419,24 +644,56 @@ def _propose(
         if outcome.repairs
         else ""
     )
+    _emit(
+        request_id,
+        "stage_completed",
+        started,
+        stage="verification",
+        status="OK",
+        trade_count=len(outcome.rounded.trades),
+        check_count=len(outcome.report.checks),
+        repair_count=outcome.repairs,
+        error_count=0,
+        codes=[],
+        field_paths=[],
+    )
+    started = time.perf_counter()
     analysis = analyse(
         pre_trade_book(normalized.portfolio),
         post_trade_book(outcome.book),
         build_inputs(normalized, result),
     )
     gains = realized_gain_loss(result, outcome.rounded)
-    return build_ok_response(
+    execution = execution_plan(result, outcome.rounded)
+    all_warnings = canonical_diagnostics(
+        (*warnings, *analysis.diagnostics, *gains.warnings)
+    )
+    response = build_ok_response(
         trades=outcome.rounded.trades,
         report=outcome.report,
         data_timestamp=data_timestamp,
         assumptions=assumptions,
-        warnings=canonical_diagnostics(
-            (*warnings, *analysis.diagnostics, *gains.warnings)
-        ),
+        warnings=all_warnings,
         rounding=result.calculation_config.rounding,
         analysis=analysis,
         gains=gains,
-        execution=execution_plan(result, outcome.rounded),
+        execution=execution,
         objective=objective.value,
         note=repaired,
     )
+    _emit(
+        request_id,
+        "stage_completed",
+        started,
+        stage="analysis",
+        status="OK",
+        metric_count=len(analysis.metrics.values),
+        sector_count=len(analysis.sectors.rows),
+        factor_count=len(analysis.factors.rows),
+        lot_count=len(gains.lots),
+        order_count=len(execution.order_sequence),
+        warning_count=len(all_warnings),
+        codes=_codes(all_warnings),
+        field_paths=_field_paths(all_warnings),
+    )
+    return response

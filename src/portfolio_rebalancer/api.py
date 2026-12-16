@@ -178,6 +178,7 @@ def _respond(
     documents: dict[str, object],
     *,
     now: datetime | None,
+    request_id: str,
 ) -> tuple[str, int]:
     """Run the pipeline and render its response; never raise past this point.
 
@@ -194,6 +195,7 @@ def _respond(
             user_objective=documents["user_objective"],
             calculation_config=documents["calculation_config"],
             now=now,
+            request_id=request_id,
         )
         return _render_payload(payload)
     except Exception:  # noqa: BLE001 - last-resort boundary, see docstring
@@ -208,9 +210,11 @@ def run_from_files(
     *,
     max_input_bytes: int = MAX_INPUT_BYTES,
     now: datetime | None = None,
+    request_id: str | None = None,
 ) -> str:
     """Read four JSON files and return a schema-valid response string."""
 
+    active_request_id = request_id or new_request_id()
     paths = {
         "portfolio_state": portfolio_state_path,
         "market_data": market_data_path,
@@ -220,7 +224,7 @@ def run_from_files(
     documents, read_errors = _read_documents(paths, max_input_bytes)
     if read_errors:
         return _render_payload(build_input_error_response(read_errors))[0]
-    return _respond(documents, now=now)[0]
+    return _respond(documents, now=now, request_id=active_request_id)[0]
 
 
 def _argument_parser() -> argparse.ArgumentParser:
@@ -318,7 +322,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     if read_errors:
         output, exit_code = _render_payload(build_input_error_response(read_errors))
     else:
-        output, exit_code = _respond(documents, now=None)
+        output, exit_code = _respond(documents, now=None, request_id=request_id)
     _log_completed(request_id, started, output)
     sys.stdout.write(output)
     return exit_code
