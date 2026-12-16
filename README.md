@@ -68,8 +68,11 @@ outcomes:
 
 ## Known limitations
 
-- **Taxes:** Hong Kong does not tax capital gains, so `realized_gain_loss_summary`
-  is informational and no tax estimate is modelled or reported as zero.
+- **Taxes and basis:** Hong Kong does not tax capital gains, so
+  `realized_gain_loss_summary` is informational and no tax estimate is modelled
+  or reported as zero. Its proceeds are gross trade notional; fees are reported
+  per trade and are not netted into the summary (the summary's own assumptions
+  state this).
 - **Costs:** transaction costs are caller-supplied and never defaulted; when no
   cost configuration is supplied, a zero-cost assumption is recorded in
   `assumptions`.
@@ -86,6 +89,12 @@ outcomes:
 - **Feasibility search:** the minimum-relaxation search considers single
   constraint changes and pairs, not larger combinations. When no single change
   or pair clears every violation, the proposal says so and proposes no value.
+  A solver-proven conflict the analytic checks cannot locate names every numeric
+  limit as a candidate and likewise proposes no value.
+- **Illustrative examples:** the synthetic fixtures are documentation aids.
+  `tests/golden/documented_response_exemplar.json` is a hand-written
+  illustrative response, not the output of a live run; live outcomes are pinned
+  from actual responses by the test suite.
 
 ## Development
 

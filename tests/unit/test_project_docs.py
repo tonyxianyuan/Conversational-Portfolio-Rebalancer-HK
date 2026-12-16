@@ -1,8 +1,14 @@
-"""Release documents state the licence, scope, disclaimer, and notice condition."""
+"""Release documents state scope, disclaimer, limitations, and match the code."""
 
+import json
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
+SRC_DIR = ROOT / "src" / "portfolio_rebalancer"
+
+
+def _normalized(path: Path) -> str:
+    return " ".join(path.read_text(encoding="utf-8").split())
 
 
 def _readme_text() -> str:
@@ -17,7 +23,7 @@ def test_license_is_mit() -> None:
 
 
 def test_readme_states_scope_and_is_not_investment_advice() -> None:
-    normalized = " ".join(_readme_text().split())
+    normalized = _normalized(ROOT / "README.md")
     assert "Decision support only." in normalized
     assert "Not investment, legal, or tax advice." in normalized
     assert "No order is sent, no broker is contacted" in normalized
@@ -26,7 +32,90 @@ def test_readme_states_scope_and_is_not_investment_advice() -> None:
 
 
 def test_plan_records_the_bundled_binary_notice_condition() -> None:
-    normalized = " ".join((ROOT / "Plan.md").read_text(encoding="utf-8").split())
+    normalized = _normalized(ROOT / "Plan.md")
     assert "Bundled-binary notice obligation (P5.4d)" in normalized
     assert "Apache-2.0" in normalized
     assert "only if a future artifact ever bundles" in normalized
+
+
+def test_agent_document_has_an_explicit_known_limitations_section() -> None:
+    text = _normalized(ROOT / "Agent.md")
+    assert "## 7. Known Limitations" in text
+    for phrase in (
+        "No tax modelling.",
+        "gross trade notional",
+        "four daily rows",
+        "10% trade-to-20-day-average-volume cutoff",
+        "pairs only",
+        "hand-written illustrative output",
+    ):
+        assert phrase in text
+
+
+def test_readme_known_limitations_cover_every_disclosed_residual() -> None:
+    text = _normalized(ROOT / "README.md")
+    for phrase in (
+        "Known limitations",
+        "gross trade notional",
+        "four daily rows",
+        "statistically illustrative",
+        "10% trade-to-20-day-average-volume cutoff",
+        "single constraint changes and pairs, not larger combinations",
+        "hand-written",
+        "no tax estimate is modelled",
+    ):
+        assert phrase in text
+    assert "tests/golden/documented_response_exemplar.json" in text
+
+
+def test_architecture_matches_the_implemented_module_boundaries() -> None:
+    text = _normalized(ROOT / "Architecture.md")
+    for phrase in (
+        "Pipeline Orchestrator",
+        "lives in `pipeline.py`",
+        "logging_config.py",
+        "Agent.md` §7",
+        "exclude `tests/`",
+    ):
+        assert phrase in text
+
+
+def test_standards_module_tree_lists_the_actual_modules_and_test_directories() -> None:
+    text = (ROOT / "Engineering-Standards.md").read_text(encoding="utf-8")
+    assert "```text\nsrc/portfolio_rebalancer/" in text
+    block = text.split("```text\nsrc/portfolio_rebalancer/", 1)[1].split("```", 1)[0]
+    package_head = block.split("\nscripts/", 1)[0]
+    listed_modules = {
+        line.strip()
+        for line in package_head.splitlines()
+        if not line.startswith("    ") and line.strip().endswith(".py")
+    }
+    actual_modules = {path.name for path in SRC_DIR.glob("*.py")}
+    assert listed_modules == actual_modules
+
+    for directory in ("unit/", "integration/", "regression/", "packaging/", "golden/"):
+        assert f"  {directory}" in block
+        assert (ROOT / "tests" / directory.rstrip("/")).is_dir()
+    assert "check_reproducibility.py" in block
+    assert "sync_schemas.py" in block
+    for stale in ("tax.py", "wash-sale", "Keep example configuration in `config/`"):
+        assert stale not in text
+
+
+def test_standards_names_the_schema_bundle_mirror_logging_and_checks() -> None:
+    standards = _normalized(ROOT / "Engineering-Standards.md")
+    assert "src/portfolio_rebalancer/schemas/" in standards
+    assert "scripts/sync_schemas.py" in standards
+    assert "check_reproducibility.py" in standards
+    assert "logging_config.py" in standards
+
+    schema_files = sorted(
+        path.name for path in (SRC_DIR / "schemas").glob("*.schema.json")
+    )
+    assert len(schema_files) == 5
+    response_schema = json.loads(
+        (ROOT / "schemas" / "rebalancing_response.schema.json").read_text(
+            encoding="utf-8"
+        )
+    )
+    assert response_schema["title"] == "rebalancing_response"

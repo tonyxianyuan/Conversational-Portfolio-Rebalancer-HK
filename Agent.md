@@ -359,6 +359,8 @@ Required data by objective (in addition to prices):
 
 **What the objective allocates.** The optimizer chooses weights for the whole budget, cash included, and the cash leg carries zero return and zero variance. Cash is therefore bounded only by `MIN_CASH_WEIGHT` and `MAX_CASH_WEIGHT`. An unbounded cash leg gives `MINIMIZE_VOLATILITY` its literal answer — the riskless leg is the only zero-variance item, so it absorbs the portfolio — and a client who wants to stay invested says so with a cash cap. No stage assumes full investment on the client's behalf, because assuming it would be an unstated preference.
 
+**Boundary enforcement.** A stage exception that escapes assembly is mapped to a fixed public status: `ArithmeticError` to `NUMERICAL_ERROR` (`METRIC_NOT_FINITE`), `ResponseValidationError`, `ValueError`, or `TypeError` to `OUTPUT_VALIDATION_FAILED`, and any other unexpected exception is caught at the CLI boundary and answered with the fixed schema-valid `OUTPUT_VALIDATION_FAILED` document and exit code 2. Diagnostics produced by this mapping name only the stage and exception class, never the exception message. Every request carries one `request_id`; structured logs on standard error carry codes, counts, field paths, status, and duration only, never input values or diagnostic messages.
+
 ## 5. Formatting and Stable-Ordering Conventions
 
 - **Percentages and weights:** JSON decimal fractions; `0.10` means 10%. Deltas are signed fractions, not percentage points. Weights serialize half-even to `weight_decimals`; the §5.1 budget identity is verified against `numerical_tolerances.weight_sum`, so the direction of a rounding tie can never change a compliance verdict.
@@ -391,3 +393,16 @@ Required data by objective (in addition to prices):
 ## 6. Review Boundary
 
 An `OK` response means that the supplied data and stated hard constraints produced a schema-valid proposal. It does not mean the data is current in the market, the forecast is accurate, the gain/loss summary is authoritative, or the trades are suitable without qualified human review.
+
+## 7. Known Limitations
+
+These are released, disclosed limitations of the current implementation, not defects to be discovered later. Each is visible in the response where it matters.
+
+- **No tax modelling.** Hong Kong does not tax capital gains on share disposals, so `realized_gain_loss_summary` is informational and no tax amount is estimated or reported as zero.
+- **Realized gain/loss uses gross proceeds.** The summary's `proceeds_hkd` is the gross trade notional; statutory fees are reported on each trade and are not netted into the summary. The basis is stated in the summary's own `assumptions`.
+- **Caller-supplied costs.** Transaction-cost parameters have no defaults; when `transaction_costs` is absent the zero-cost assumption is registered explicitly rather than guessed.
+- **Supplied risk data.** The contract expects a validated 90-day correlation matrix and a beta per asset. Deriving either from a return series is deferred (Phase 6).
+- **Return-series sample size.** `sortino_ratio` and `max_drawdown_estimate` are only as informative as the supplied return series. The shipped fixture has four daily rows, so its published ratios are arithmetically correct but statistically illustrative; the `method` text states what was computed, not how many periods were used.
+- **Fixed liquidity cutoff and no pricing policy.** The 10% trade-to-20-day-average-volume cutoff is the disclosed policy constant `execution.THIN_TRADE_TO_ADV`, not a configuration field. Every recommendation is `LIMIT` with a `null` limit price because no market-order or pricing policy exists.
+- **Bounded relaxation search.** The minimum-relaxation search considers single-limit changes and pairs only. When three or more independent conflicts leave no single change or pair clearing every violation, the proposal names the conflicts with an empty `relaxations` list and a basis stating why no value is proposed. A solver-proven conflict the analytic checks cannot locate likewise names every numeric limit as a candidate and proposes no value.
+- **Illustrative fixture.** `tests/golden/documented_response_exemplar.json` is hand-written illustrative output, not the result of a live run; live outcomes are pinned to the other goldens from actual responses.

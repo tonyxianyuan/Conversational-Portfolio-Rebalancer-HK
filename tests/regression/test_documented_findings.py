@@ -1194,3 +1194,9 @@ def test_a6_sortino_and_drawdown_use_only_the_four_supplied_periods() -> None:
     assert metrics["max_drawdown_estimate"]["post"] == pytest.approx(0.001172)
     assert "downside deviation" in metrics["sortino_ratio"]["method"]
     assert "aligned supplied" in metrics["sortino_ratio"]["method"]
+
+    readme = " ".join((ROOT / "README.md").read_text(encoding="utf-8").split())
+    assert "four daily rows" in readme
+    assert "statistically illustrative" in readme
+    agent = " ".join((ROOT / "Agent.md").read_text(encoding="utf-8").split())
+    assert "shipped fixture has four daily rows" in agent

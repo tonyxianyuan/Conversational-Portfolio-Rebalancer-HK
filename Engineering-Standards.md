@@ -42,7 +42,7 @@ These rules apply to developers and AI coding agents. They govern implementation
 **Rules:**
 
 - Start with the following structure and add a module only when a defined responsibility requires it.
-- Keep versioned public schemas in `schemas/`, not embedded only in Python strings.
+- Keep versioned public schemas in `src/portfolio_rebalancer/schemas/`, not embedded only in Python strings; the repository-root `schemas/` directory is a review mirror generated one-way by `scripts/sync_schemas.py` and held byte-identical by a test.
 - Keep synthetic inputs and expected public responses separate.
 - Do not add UI, database, deployment, broker, or service directories.
 
@@ -50,28 +50,54 @@ These rules apply to developers and AI coding agents. They govern implementation
 
 ```text
 src/portfolio_rebalancer/
+  __init__.py
   api.py
-  models.py
-  validation.py
-  normalization.py
+  codes.py
+  constraint_rules.py
   constraints.py
-  feasibility.py
-  optimization.py
-  metrics.py
-  tax.py
+  discrete.py
   execution.py
+  feasibility.py
+  gains.py
+  logging_config.py
+  metrics.py
+  models.py
+  money.py
+  normalization.py
+  numerical.py
+  optimization.py
+  pipeline.py
+  relaxation.py
   serialization.py
+  validation.py
+  verification.py
+  py.typed
+  schemas/
+    __init__.py
+    *.schema.json
+scripts/
+  sync_schemas.py
+  check_reproducibility.py
+schemas/                  # generated review mirror of the packaged bundle
 tests/
   unit/
   integration/
+  regression/
+  packaging/
   golden/
-schemas/
-config/
-docs/
 examples/
+  <fixture>/
+    portfolio_state.json
+    market_data.json
+    user_objective.json
+    calculation_config.json
+README.md
+LICENSE
 pyproject.toml
 uv.lock
 ```
+
+`Agent.md`, `Architecture.md`, and `Engineering-Standards.md` are versioned contract documents; `Plan.md` stays local and git-ignored. `tests/` is development scaffolding: excluded from the published wheel and sdist, retained in git history.
 
 **Common mistakes:** Empty future packages, one module per tiny helper, duplicated schemas, and placing source files beside tests without package boundaries.
 
@@ -98,9 +124,9 @@ uv.lock
 
 **Rules:**
 
-- Use these stable internal/public error codes:
+- Use these public statuses (mapped per `Agent.md` §4.0):
 
-| Code | Required use |
+| Status | Required use |
 |---|---|
 | `INPUT_ERROR` | Malformed, ambiguous, unsupported, or conflicting input |
 | `DATA_INSUFFICIENT` | Required data for any core proposal is absent; optional metric absence is usually a warning instead |
@@ -140,10 +166,11 @@ The two contract codes are not interchangeable. `OUTPUT_VALIDATION_FAILED` means
 
 - Emit JSON logs with UTC timestamp, level, event, request ID, module, status, duration, and safe error code.
 - Log field paths and counts rather than values for sensitive objects.
-- Do not log complete portfolios, tax lots, objective text, API keys, personal identifiers, or raw solver dumps by default.
+- Do not log complete portfolios, tax lots, objective text, API keys, personal identifiers, diagnostic messages, or raw solver dumps by default.
 - Use one request ID across all modules; keep logs off the JSON stdout channel used for responses.
+- The implementation is `logging_config.py` (JSON formatter on stderr) plus `pipeline.py` stage events and the `api.py` `validation_completed` summary. Allowed keys are the fixed whitelist in `tests/unit/test_structured_logging.py`: timestamps, identifiers, statuses, durations, codes, field paths, counts, and exception class names only.
 
-**Project-specific example:** `{"event":"constraint_check_completed","request_id":"req_123","status":"OK","constraint_count":4}` contains no holding or client value.
+**Project-specific example:** `{"event":"stage_completed","request_id":"req_123","stage":"verification","status":"OK","check_count":4,"trade_count":2,"field_paths":[]}` contains no holding or client value.
 
 **Common mistakes:** Logging input dictionaries, print-based debugging, unstructured messages, secrets in exception strings, or mixing logs into JSON output.
 
@@ -154,10 +181,10 @@ The two contract codes are not interchangeable. `OUTPUT_VALIDATION_FAILED` means
 **Rules:**
 
 - Require calculation settings listed as required in `Agent.md`; optional absence must create an explicit assumption when relevant.
-- Keep example configuration in `config/` with synthetic, non-secret values.
+- Keep example configuration in each fixture directory (`examples/<fixture>/calculation_config.json`) with synthetic, non-secret values; there is no separate `config/` directory.
 - Pin direct dependencies exactly in `pyproject.toml`, commit `uv.lock`, and install from the lockfile.
 - Review necessity, source, maintenance, license, known vulnerabilities, and transitive impact before adding a dependency.
-- Run dependency consistency and vulnerability checks after dependency changes.
+- Run dependency consistency and vulnerability checks after dependency changes: `uv pip check`, `pip-audit`, and `scripts/check_reproducibility.py` (fresh throwaway environment, `uv sync --locked`, Ruff, mypy strict, pytest).
 - Store no credentials for the deterministic baseline; future provider secrets use environment-specific secret handling, never config files or logs.
 
 **Project-specific example:** An omitted transaction-cost object generates the assumption `"Transaction costs are assumed to be zero because no cost configuration was supplied."` rather than silently applying a basis-point guess.
@@ -172,11 +199,12 @@ The two contract codes are not interchangeable. `OUTPUT_VALIDATION_FAILED` means
 
 - Use synthetic or explicitly authorized data only.
 - Write unit tests for every pure financial function and schema tests for every public contract.
-- Include feasibility, contradictory-constraint, rounding, cash, overselling, tax-lot, wash-sale, null-handling, numerical edge-case, and stable-ordering tests.
-- Maintain regression tests for resolved defects and golden files for complete OK, `INPUT_ERROR`, and `INFEASIBLE` responses.
+- Include feasibility, contradictory-constraint, rounding, cash, overselling, cost-lot, odd-lot, null-handling, numerical edge-case, status-mapping, and stable-ordering tests.
+- Maintain regression tests for resolved defects (one named test per closed section 7 item) and golden files for complete `OK`, `INFEASIBLE`, and failure-status responses.
 - Use hand-calculated analytical fixtures; do not test formulas only against themselves.
-- Run unit and integration tests, Ruff, mypy, schema validation, `uv pip check`, and `pip-audit` before phase completion.
-- Golden-file changes require review of numerical and compliance differences, not blind regeneration.
+- Test directories: `tests/unit/`, `tests/integration/`, `tests/regression/`, `tests/packaging/`, and `tests/golden/`.
+- Run unit and integration tests, regression tests, packaging smoke tests, Ruff, mypy, schema validation, `uv pip check`, and `pip-audit` before phase completion; `scripts/check_reproducibility.py` runs the full suite from a clean locked environment.
+- Golden-file changes require review of numerical and compliance differences, not blind regeneration. `documented_response_exemplar.json` stays hand-written and illustrative; live outcomes are pinned from actual responses.
 
 **Project-specific example:** A near-limit sector allocation is rounded to whole shares; the test recalculates sector weight from those shares and proves the reported buffer is correct.
 

@@ -2,7 +2,7 @@
 
 All fixtures are synthetic and contain no real client or market data. Each directory contains the four input documents defined by the versioned schemas under `schemas/`: `portfolio_state.json`, `market_data.json`, `user_objective.json`, and `calculation_config.json`.
 
-| Directory | Purpose | Expected schema-validation outcome | Expected final status (implemented in later phases) |
+| Directory | Purpose | Expected schema-validation outcome | Expected final status |
 |---|---|---|---|
 | `valid_minimal/` | Smallest complete, internally consistent input set with benchmark, cost lots, factors, liquidity, and a simple return series | All four inputs pass | `OK` with fully populated metrics, gain/loss summary, and compliance evidence |
 | `invalid_input/` | `portfolio_state.json` has a negative share count for AAA and a `base_currency` other than HKD | Portfolio schema validation fails | `INPUT_ERROR` before any financial processing |
@@ -29,5 +29,5 @@ Corroborating official sources: IRD https://www.ird.gov.hk/eng/faq/sdu.htm; AFRC
 
 Notes:
 
-- Schema-validation outcomes are enforced by Phase 0 tests. Final-status outcomes are forward references for Phases 1-5 and are documented here so fixtures keep stable expectations as modules are implemented.
+- Schema-validation outcomes and final-status outcomes are both enforced by the test suite (`tests/unit/`, `tests/integration/`). The fixtures keep stable expectations: `valid_minimal` returns `OK`, `invalid_input` returns `INPUT_ERROR`, `infeasible_constraints` returns `INFEASIBLE`, and `insufficient_data` returns `DATA_INSUFFICIENT`.
 - Do not replace these fixtures with real holdings, real market data, or personal information; use synthetic or explicitly authorized data only.

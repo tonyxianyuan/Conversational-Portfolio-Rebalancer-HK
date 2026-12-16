@@ -56,21 +56,24 @@ A post-rounding constraint failure returns to Rounded Trade Generation for a det
 | Risk and Pre/Post Metrics | Recalculate pre/post metrics, benchmark and sector deltas, and factor exposures — the post column from the rounded book that verification just rechecked | Round-trip books and market inputs → metrics, exposures, and one diagnostic per absent input | NumPy; no solver | Missing metric input, zero denominator, non-finite result, partial factor coverage |
 | Tax-Lot Analysis | Relieve the sold lots first-in-first-out and report realized gain/loss per lot; no tax is computed, because Hong Kong does not tax capital gains on share disposals | Rounded sells, cost lots, prices, portfolio as-of date → lot-level summary, or `PARTIAL`/`NOT_AVAILABLE` | Decimal calculations; the same relief the realized-gain cap uses | Missing or short cost lots |
 | Execution Planning | Recommend a funding-aware sequence, liquidity flags, and order types without executing anything | Rounded trades and supplied volume → sequence, flags, order notes, review flag | Normalized state and rounded trades | Liquidity evidence absent (flagged `UNKNOWN`, never liquid), no authorised order-type or pricing policy (so `LIMIT` with a null price) |
-| Output Validation | Assemble stable JSON, validate its schema, and prevent non-finite or unverified output | Internal response → public JSON response | Pydantic, JSON Schema | Required field absent, invalid enum, NaN/Infinity, compliance evidence missing |
+| Pipeline Orchestrator | Wire the stages in fixed §4.0 precedence order and collect stage evidence into one response payload; map escaping stage exceptions to fixed failure statuses without echoing exception text | Four validated documents, injected clock, request ID → response payload | All stage modules; `serialization`; `logging_config` | Any stage failure (mapped per Agent.md §4.0 boundary enforcement) |
+| Output Validation and Serialization | Assemble stable JSON, validate its schema, and prevent non-finite or unverified output; the CLI boundary reads the four files with the size cap, writes the response to stdout, and logs one summary record to stderr | Internal response → public JSON response | Pydantic, JSON Schema, `importlib.resources` bundled schemas | Required field absent, invalid enum, NaN/Infinity, compliance evidence missing, unreadable or oversized input |
 
-The public orchestrator coordinates these modules but contains no financial formulas.
+The public orchestrator lives in `pipeline.py`: `run_pipeline` runs validation → normalization → constraint parsing/agreement → feasibility → optimization → discrete allocation → verification/repair → metrics and analysis → response assembly and returns a response dictionary without serializing. `api.py` owns the boundary side effects: file reads with `MAX_INPUT_BYTES`, serialization against the bundled schema, stdout output, the fixed fallback document with exit code 2, and the one structured log record per request. `relaxation.py` owns the feasibility-relaxation search used by the infeasible branch. The orchestrator contains no financial formulas.
 
 ## 5. External Libraries and Services
 
 | Dependency | Current role |
 |---|---|
-| Python 3.14 | Runtime selected for the initial implementation |
-| PyPortfolioOpt 1.6.x | Continuous optimization and discrete-allocation building blocks behind an internal adapter |
-| Pydantic 2.x | Typed boundary and internal models |
-| JSON Schema 2020-12 / `jsonschema` | Versioned contract validation |
-| NumPy, pandas, SciPy | Array, alignment, statistical, and numerical operations |
-| CVXPY and installed open-source solvers | Optimization backend selected per supported problem |
-| pytest, Ruff, mypy, pip-audit | Development verification only |
+| Python 3.12–3.14 | Runtime range (`requires-python >=3.12,<3.15`); 3.14 is the development runtime |
+| PyPortfolioOpt 1.6.0 | Continuous optimization and discrete-allocation building blocks behind an internal adapter |
+| Pydantic 2.14.4 | Typed boundary and internal models |
+| JSON Schema 2020-12 / `jsonschema` 4.26.0 | Versioned contract validation; the five schemas ship inside the package and are mirrored byte-for-byte to `schemas/` |
+| NumPy 2.5.5, pandas 3.1.1, SciPy 1.18.1 | Array, alignment, statistical, and numerical operations |
+| CVXPY 1.9.3 and installed open-source solvers | Optimization backend selected per supported problem |
+| pytest, Ruff, mypy, pip-audit; uv | Development verification and locked-environment build/install only |
+
+Direct dependencies are pinned exactly in `pyproject.toml` and locked in `uv.lock`; `scripts/check_reproducibility.py` installs the lock into a throwaway environment and runs the full check suite.
 
 No external service is required for the current pipeline. Provider-specific LLM integration is deferred. A future parser provider must be explicitly authorized, schema-constrained, and replaceable without changing financial modules.
 
@@ -103,8 +106,12 @@ Each module has one responsibility and a narrow interface. Financial calculation
 
 ### Security and Privacy
 
-Treat all JSON and objective text as untrusted. Enforce input-size and collection limits at the boundary, allow only authorized fields, and avoid dynamic code evaluation. Logs contain request IDs, statuses, timings, and field paths—not full portfolios, tax lots, secrets, or objective text. Synthetic or authorized test data only. No secrets are required for the deterministic baseline.
+Treat all JSON and objective text as untrusted. Enforce input-size and collection limits at the boundary, allow only authorized fields, and avoid dynamic code evaluation. Logs contain request IDs, statuses, timings, counts, codes, and field paths — never full portfolios, tax lots, diagnostic messages, secrets, or objective text. The JSON formatter in `logging_config.py` emits one stderr record per stage plus a summary with a fixed key whitelist; stdout carries only the response JSON. Synthetic or authorized test data only. No secrets are required for the deterministic baseline.
 
 ## 8. Deferred Infrastructure
 
 UI, databases, cloud services, microservices, real-time feeds, broker APIs, automatic execution, persistent audit stores, and provider-specific agent frameworks remain deferred. They must not be added as placeholders or hidden dependencies.
+
+## 9. Release Scope and Known Limitations
+
+The published wheel and source distribution exclude `tests/` and agent tooling; git history retains the tests. Behavioural known limitations are owned by `Agent.md` §7 (no tax modelling, gross-proceeds gain summary, caller-supplied costs, supplied risk data, return-series sample size, fixed liquidity cutoff with no pricing policy, bounded relaxation search, illustrative exemplar). The user-facing summary lives in `README.md`.
