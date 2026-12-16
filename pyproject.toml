@@ -29,6 +29,31 @@ build-backend = "hatchling.build"
 [project.scripts]
 rebalance = "portfolio_rebalancer.api:main"
 
+[tool.hatch.build]
+# Release decision: tests are development scaffolding (git history keeps them)
+# and agent tooling / local plans never ship in either artifact.
+exclude = [
+  "/tests",
+  "/tests/**",
+  "/.workbuddy",
+  "/.workbuddy/**",
+  "/.claude",
+  "/.claude/**",
+  "/.codebuddy",
+  "/.codebuddy/**",
+  "/Plan.md",
+  "/.venv",
+  "/.venv/**",
+  "/dist",
+  "/dist/**",
+  "/.pytest_cache",
+  "/.pytest_cache/**",
+  "/.mypy_cache",
+  "/.mypy_cache/**",
+  "/.ruff_cache",
+  "/.ruff_cache/**",
+]
+
 [tool.hatch.build.targets.wheel]
 packages = ["src/portfolio_rebalancer"]
 # The contracts are data, not Python, so name them explicitly: `artifacts`
