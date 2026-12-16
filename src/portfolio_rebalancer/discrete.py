@@ -674,7 +674,7 @@ def _inputs(
         cash_floor=float(cash_floor),
         cash_cap=float(cash_cap),
         constraints=tuple(constraints),
-        betas=tuple(float(assets[ticker].beta) for ticker in tickers),
+        betas=tuple(float(assets[ticker].require_beta()) for ticker in tickers),
         sectors=tuple(
             portfolio.universe.sector_by_ticker[ticker] for ticker in tickers
         ),

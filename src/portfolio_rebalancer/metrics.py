@@ -181,7 +181,7 @@ def build_inputs(state: NormalizedState, validated: ValidatedInputs) -> MetricIn
         expected_returns=tuple(
             assets[ticker].expected_return_annual for ticker in tickers
         ),
-        betas=tuple(float(assets[ticker].beta) for ticker in tickers),
+        betas=tuple(float(assets[ticker].require_beta()) for ticker in tickers),
         covariance=None if covariance is None else covariance.values,
         benchmark=None
         if state.portfolio.universe.benchmark_weights is None

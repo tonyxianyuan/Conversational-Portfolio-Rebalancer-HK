@@ -28,13 +28,14 @@ mapping belongs to the response contract, not to normalization.
 """
 
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime
 from decimal import Decimal
 
 from portfolio_rebalancer.codes import ErrorCode
 from portfolio_rebalancer.models import (
     Benchmark,
+    CorrelationMatrix90d,
     Diagnostic,
     PipelineFailure,
     PortfolioState,
@@ -44,6 +45,7 @@ from portfolio_rebalancer.numerical import (
     CovarianceResult,
     build_covariance,
     check_psd,
+    derive_risk_statistics,
     validate_correlation,
 )
 from portfolio_rebalancer.validation import ValidatedInputs
@@ -419,14 +421,111 @@ ASSUMPTION_ZERO_COSTS = (
 )
 
 
+def _derived_correlation_assumption(complete_rows: int) -> str:
+    return (
+        "correlation_matrix_90d was derived as sample Pearson correlations "
+        f"from the {complete_rows} complete rows of the supplied simple "
+        "daily return series because the matrix was omitted."
+    )
+
+
+def _derived_beta_assumption(asset_count: int, complete_rows: int) -> str:
+    return (
+        f"Beta was derived for {asset_count} asset(s) as the slope against "
+        "the equal-weighted average return of the universe on the "
+        f"{complete_rows} complete rows of the supplied simple daily return "
+        "series because beta was omitted; a supplied beta is never replaced."
+    )
+
+
+def resolve_risk_inputs(
+    validated: ValidatedInputs,
+    tickers: Sequence[str],
+) -> tuple[ValidatedInputs, tuple[str, ...]] | PipelineFailure:
+    """Fill an omitted correlation matrix or beta from the return series.
+
+    A supplied value always wins: derivation only fills fields that are
+    absent. When both values are present the inputs pass through unchanged and
+    no derivation assumption is recorded, so existing files keep their exact
+    response. Coverage and derivability are semantic checks reported as
+    ``DATA_INSUFFICIENT``; boundary validation has already refused a missing
+    ``return_series`` when one is required.
+    """
+
+    market = validated.market_data
+    omitted_correlation = market.correlation_matrix_90d is None
+    omitted_betas = sum(1 for asset in market.assets if asset.beta is None)
+    if not omitted_correlation and omitted_betas == 0:
+        return validated, ()
+
+    series = market.return_series
+    if series is None:
+        # Boundary validation refuses this shape; keep the invariant closed.
+        return PipelineFailure(
+            status="DATA_INSUFFICIENT",
+            diagnostics=(
+                Diagnostic(
+                    code=ErrorCode.MISSING_RETURN_SERIES,
+                    message=(
+                        "market_data.return_series: a return series is "
+                        "required to derive an omitted correlation matrix "
+                        "or beta"
+                    ),
+                    field_path="return_series",
+                ),
+            ),
+        )
+
+    statistics = derive_risk_statistics(
+        series,
+        tickers,
+        derive_correlation=omitted_correlation,
+        derive_betas=omitted_betas > 0,
+    )
+    if isinstance(statistics, PipelineFailure):
+        return statistics
+
+    updates: dict[str, object] = {}
+    assumptions: list[str] = []
+    if omitted_correlation:
+        assert statistics.correlation is not None
+        updates["correlation_matrix_90d"] = CorrelationMatrix90d(
+            tickers=list(tickers),
+            values=[list(row) for row in statistics.correlation],
+        )
+        assumptions.append(
+            _derived_correlation_assumption(statistics.complete_rows)
+        )
+    if omitted_betas > 0:
+        assert statistics.betas is not None
+        beta_by_ticker = dict(zip(tickers, statistics.betas, strict=True))
+        updates["assets"] = [
+            asset
+            if asset.beta is not None
+            else asset.model_copy(update={"beta": beta_by_ticker[asset.ticker]})
+            for asset in market.assets
+        ]
+        assumptions.append(
+            _derived_beta_assumption(omitted_betas, statistics.complete_rows)
+        )
+
+    resolved_market = market.model_copy(update=updates)
+    return replace(validated, market_data=resolved_market), tuple(assumptions)
+
+
 @dataclass(frozen=True)
 class NormalizedState:
-    """Everything normalization produced, ready for later phases."""
+    """Everything normalization produced, ready for later phases.
+
+    ``inputs`` carries the validated documents after any risk derivation, so
+    every later stage reads the same resolved betas and correlation matrix.
+    """
 
     portfolio: NormalizedPortfolio
     covariance: CovarianceResult | None
     assumptions: tuple[str, ...]
     warnings: tuple[Diagnostic, ...]
+    inputs: ValidatedInputs
 
 
 def _optional_covariance(
@@ -442,7 +541,7 @@ def _optional_covariance(
 
     tolerances = validated.calculation_config.numerical_tolerances
     array = validate_correlation(
-        validated.market_data.correlation_matrix_90d,
+        validated.market_data.require_correlation_matrix(),
         tolerances,
     )
     if isinstance(array, PipelineFailure):
@@ -499,8 +598,19 @@ def normalize(
         *reconcile_reported_weights(portfolio_result, validated),
     ]
 
+    resolved = resolve_risk_inputs(validated, universe_result.tickers)
+    if isinstance(resolved, PipelineFailure):
+        return PipelineFailure(
+            status=resolved.status,
+            diagnostics=resolved.diagnostics,
+            warnings=tuple(warnings),
+        )
+    resolved_inputs, derivation_assumptions = resolved
+
     covariance, covariance_warning = None, None
-    covariance_result = _optional_covariance(validated, universe_result.tickers)
+    covariance_result = _optional_covariance(
+        resolved_inputs, universe_result.tickers
+    )
     if isinstance(covariance_result, PipelineFailure):
         return PipelineFailure(
             status=covariance_result.status,
@@ -511,8 +621,8 @@ def normalize(
     if covariance_warning is not None:
         warnings.append(covariance_warning)
 
-    assumptions = [ASSUMPTION_WEIGHTS_UNROUNDED]
-    if validated.calculation_config.transaction_costs is None:
+    assumptions = [ASSUMPTION_WEIGHTS_UNROUNDED, *derivation_assumptions]
+    if resolved_inputs.calculation_config.transaction_costs is None:
         assumptions.insert(0, ASSUMPTION_ZERO_COSTS)
 
     return NormalizedState(
@@ -520,4 +630,5 @@ def normalize(
         covariance=covariance,
         assumptions=tuple(assumptions),
         warnings=tuple(warnings),
+        inputs=resolved_inputs,
     )

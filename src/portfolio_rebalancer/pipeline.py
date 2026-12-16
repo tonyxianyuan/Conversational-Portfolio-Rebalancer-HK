@@ -486,10 +486,11 @@ def _run_validated(
         field_paths=_field_paths(normalized.warnings),
     )
     warnings_sink.extend(normalized.warnings)
+    resolved = normalized.inputs
 
     context = build_context(
         normalized.portfolio,
-        result,
+        resolved,
         covariance=normalized.covariance,
     )
     started = time.perf_counter()
@@ -531,7 +532,7 @@ def _run_validated(
 
     return _propose(
         normalized,
-        result,
+        resolved,
         constraints,
         context,
         data_timestamp=timestamp,

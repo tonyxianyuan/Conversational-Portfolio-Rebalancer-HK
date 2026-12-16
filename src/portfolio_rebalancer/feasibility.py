@@ -139,7 +139,7 @@ def build_context(
         benchmark_weights=universe.benchmark_weights,
         covariance=covariance,
         betas={
-            asset.ticker: to_decimal(asset.beta)
+            asset.ticker: to_decimal(asset.require_beta())
             for asset in validated.market_data.assets
         },
         factor_scores={

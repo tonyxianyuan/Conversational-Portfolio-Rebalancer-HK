@@ -23,6 +23,8 @@ from portfolio_rebalancer.models import (
     Diagnostic,
     NumericalTolerances,
     PipelineFailure,
+    PipelineStatus,
+    ReturnSeries,
 )
 
 
@@ -249,3 +251,147 @@ def build_covariance(
         max_off_diagonal_correlation=max_off_diagonal,
     )
     return CovarianceResult(tickers=tuple(tickers), values=values, report=report)
+
+
+@dataclass(frozen=True)
+class DerivedRiskStatistics:
+    """Correlation and/or betas estimated from a supplied simple-return series."""
+
+    complete_rows: int
+    correlation: tuple[tuple[float, ...], ...] | None
+    betas: tuple[float, ...] | None
+
+
+def _risk_failure(
+    status: PipelineStatus,
+    code: ErrorCode,
+    message: str,
+) -> PipelineFailure:
+    return PipelineFailure(
+        status=status,
+        diagnostics=(
+            Diagnostic(code=code, message=message, field_path="return_series"),
+        ),
+    )
+
+
+def derive_risk_statistics(
+    series: ReturnSeries,
+    tickers: Sequence[str],
+    *,
+    derive_correlation: bool,
+    derive_betas: bool,
+) -> DerivedRiskStatistics | PipelineFailure:
+    """Estimate omitted correlation and/or beta values from simple returns.
+
+    Only rows that carry a return for every universe ticker are used. A row
+    missing a universe asset is dropped whole rather than filled with zero, and
+    pairwise-complete sampling is not used because it can produce a matrix that
+    is not positive semi-definite. The market leg for a derived beta is the
+    equal-weighted average of the universe's returns on each complete row: the
+    contract supplies no benchmark return series, so this is the only market
+    return the supplied data determines.
+
+    A series that never covers the universe, has fewer than two complete rows,
+    or makes a requested statistic undefined (zero variance for a required
+    correlation; zero variance for the equal-weighted market leg) is refused
+    as ``DATA_INSUFFICIENT`` with ``MISSING_RETURN_SERIES``. Nothing is
+    replaced by zero.
+    """
+
+    ordered = tuple(tickers)
+    rows = series.rows
+    never_seen = [
+        ticker
+        for ticker in ordered
+        if not any(ticker in row.returns for row in rows)
+    ]
+    if never_seen:
+        return _risk_failure(
+            "DATA_INSUFFICIENT",
+            ErrorCode.MISSING_RETURN_SERIES,
+            "market_data.return_series: the series does not cover the "
+            f"universe; no row carries a return for {', '.join(never_seen)}",
+        )
+
+    complete = [
+        row for row in rows if all(ticker in row.returns for ticker in ordered)
+    ]
+    if len(complete) < 2:
+        return _risk_failure(
+            "DATA_INSUFFICIENT",
+            ErrorCode.MISSING_RETURN_SERIES,
+            "market_data.return_series: deriving an omitted correlation "
+            "matrix or beta needs at least two rows carrying a return for "
+            f"every universe ticker; found {len(complete)} complete row(s)",
+        )
+
+    values = np.asarray(
+        [[float(row.returns[ticker]) for ticker in ordered] for row in complete],
+        dtype=np.float64,
+    )
+    centered = values - values.mean(axis=0)
+    divisor = len(complete) - 1
+    covariances = centered.T @ centered / divisor
+    variances = np.diag(covariances)
+
+    correlation: tuple[tuple[float, ...], ...] | None = None
+    if derive_correlation:
+        constant = [
+            ordered[index]
+            for index, variance in enumerate(variances)
+            if not variance > 0.0
+        ]
+        if constant:
+            return _risk_failure(
+                "DATA_INSUFFICIENT",
+                ErrorCode.MISSING_RETURN_SERIES,
+                "market_data.return_series: the derived correlation is "
+                "undefined because no return variation appears across the "
+                f"{len(complete)} complete rows for {', '.join(constant)}",
+            )
+        deviations = np.sqrt(variances)
+        matrix = covariances / np.outer(deviations, deviations)
+        matrix = (matrix + matrix.T) / 2.0
+        np.fill_diagonal(matrix, 1.0)
+        matrix = np.clip(matrix, -1.0, 1.0)
+        if not bool(np.isfinite(matrix).all()):
+            return _risk_failure(
+                "DATA_INSUFFICIENT",
+                ErrorCode.MISSING_RETURN_SERIES,
+                "market_data.return_series: the derived correlation contains "
+                "a non-finite value",
+            )
+        correlation = tuple(
+            tuple(float(value) for value in row) for row in matrix
+        )
+
+    betas: tuple[float, ...] | None = None
+    if derive_betas:
+        market = values.mean(axis=1)
+        market_centered = market - market.mean()
+        market_variance = float(market_centered @ market_centered / divisor)
+        if not market_variance > 0.0 or not bool(np.isfinite(market_variance)):
+            return _risk_failure(
+                "DATA_INSUFFICIENT",
+                ErrorCode.MISSING_RETURN_SERIES,
+                "market_data.return_series: a derived beta is undefined "
+                "because the equal-weighted universe return has no variation "
+                f"across the {len(complete)} complete rows",
+            )
+        covariance_with_market = centered.T @ market_centered / divisor
+        beta_values = covariance_with_market / market_variance
+        if not bool(np.isfinite(beta_values).all()):
+            return _risk_failure(
+                "NUMERICAL_ERROR",
+                ErrorCode.METRIC_NOT_FINITE,
+                "market_data.return_series: a derived beta is not a finite "
+                "number",
+            )
+        betas = tuple(float(value) for value in beta_values)
+
+    return DerivedRiskStatistics(
+        complete_rows=len(complete),
+        correlation=correlation,
+        betas=betas,
+    )

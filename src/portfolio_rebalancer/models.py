@@ -306,11 +306,11 @@ class PortfolioState(BoundaryModel):
 
 
 class Asset(BoundaryModel):
-    non_nullable_optional_fields = ("factor_exposures",)
+    non_nullable_optional_fields = ("factor_exposures", "beta")
 
     ticker: Ticker
     price_hkd: float = Field(gt=0)
-    beta: float = Field(ge=-10, le=10)
+    beta: float | None = Field(default=None, ge=-10, le=10)
     sector: ShortText
     expected_return_annual: float | None = Field(default=None, ge=-1, le=1)
     volatility_annual: float | None = Field(default=None, gt=0, le=5)
@@ -318,6 +318,20 @@ class Asset(BoundaryModel):
     spread_bps: float | None = Field(default=None, ge=0, le=1000)
     board_lot_size: SchemaInt = Field(ge=1)
     factor_exposures: FactorExposures | None = None
+
+    def require_beta(self) -> float:
+        """Return the beta, refusing an omission that normalization missed.
+
+        Normalization derives every omitted beta from the return series before
+        any stage that reads one. Reaching a consumer with ``None`` means that
+        invariant broke, so this raises instead of treating beta as zero.
+        """
+
+        if self.beta is None:
+            raise ValueError(
+                f"asset {self.ticker} has no beta after risk derivation"
+            )
+        return self.beta
 
 
 class CorrelationMatrix90d(BoundaryModel):
@@ -350,12 +364,12 @@ class ReturnSeries(BoundaryModel):
 
 
 class MarketData(BoundaryModel):
-    non_nullable_optional_fields = ("return_series",)
+    non_nullable_optional_fields = ("return_series", "correlation_matrix_90d")
 
     schema_version: Literal["1.0.0"]
     as_of: AwareDatetime
     assets: list[Asset] = Field(min_length=1, max_length=500)
-    correlation_matrix_90d: CorrelationMatrix90d
+    correlation_matrix_90d: CorrelationMatrix90d | None = None
     return_series: ReturnSeries | None = None
 
     @model_validator(mode="after")
@@ -367,6 +381,39 @@ class MarketData(BoundaryModel):
         if error is not None:
             raise error
         return self
+
+    @model_validator(mode="after")
+    def require_a_risk_source(self) -> "MarketData":
+        """Refuse an omitted matrix or beta when no return series can cover it.
+
+        The JSON Schema states the same condition; repeating it here keeps a
+        direct model validation from accepting a document the contract rejects.
+        Whether the series actually covers the universe is a normalization
+        check, because coverage is semantic rather than structural.
+        """
+
+        needs_series = self.correlation_matrix_90d is None or any(
+            asset.beta is None for asset in self.assets
+        )
+        if needs_series and self.return_series is None:
+            raise BoundaryPolicyError(
+                code=ErrorCode.REQUIRED_FIELD_MISSING,
+                path="return_series",
+                detail=(
+                    "market_data: return_series is required when "
+                    "correlation_matrix_90d or an asset beta is omitted"
+                ),
+            )
+        return self
+
+    def require_correlation_matrix(self) -> CorrelationMatrix90d:
+        """Return the correlation matrix, refusing an unresolved omission."""
+
+        if self.correlation_matrix_90d is None:
+            raise ValueError(
+                "market_data has no correlation matrix after risk derivation"
+            )
+        return self.correlation_matrix_90d
 
 
 class ObjectiveType(StrEnum):

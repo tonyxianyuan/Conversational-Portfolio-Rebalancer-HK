@@ -78,9 +78,13 @@ outcomes:
 - **Costs:** transaction costs are caller-supplied and never defaulted; when no
   cost configuration is supplied, a zero-cost assumption is recorded in
   `assumptions`.
-- **Supplied risk data:** the current contract expects a validated 90-day
-  correlation matrix and a beta per asset. Deriving either from a return series
-  is deferred to Phase 6.
+- **Derived risk inputs:** `correlation_matrix_90d` and per-asset `beta` may be
+  omitted when `return_series` covers the universe; normalization derives the
+  omitted value from complete rows of simple daily returns (sample Pearson
+  correlations; beta against the equal-weighted universe return) and records
+  the derivation in `assumptions`. A supplied value always wins. Two complete
+  rows is a derivability floor, not a statistical guarantee; see
+  `examples/README.md` for preparing a real-data file.
 - **Return-series sample size:** Sortino ratio and max drawdown are only as
   informative as the supplied return series. The shipped fixture has four
   daily rows, so its ratios are arithmetically correct but statistically

@@ -3,7 +3,25 @@
   "title": "market_data",
   "type": "object",
   "additionalProperties": false,
-  "required": ["schema_version", "as_of", "assets", "correlation_matrix_90d"],
+  "required": ["schema_version", "as_of", "assets"],
+  "allOf": [
+    {
+      "if": {
+        "anyOf": [
+          {"not": {"required": ["correlation_matrix_90d"]}},
+          {
+            "required": ["assets"],
+            "properties": {
+              "assets": {
+                "contains": {"not": {"required": ["beta"]}}
+              }
+            }
+          }
+        ]
+      },
+      "then": {"required": ["return_series"]}
+    }
+  ],
   "properties": {
     "schema_version": {"const": "1.0.0"},
     "as_of": {"type": "string", "format": "date-time"},
@@ -14,7 +32,7 @@
       "items": {
         "type": "object",
         "additionalProperties": false,
-        "required": ["ticker", "price_hkd", "beta", "sector", "board_lot_size"],
+        "required": ["ticker", "price_hkd", "sector", "board_lot_size"],
         "properties": {
           "ticker": {"type": "string", "pattern": "^[A-Z0-9.-]{1,20}$"},
           "price_hkd": {"type": "number", "exclusiveMinimum": 0},

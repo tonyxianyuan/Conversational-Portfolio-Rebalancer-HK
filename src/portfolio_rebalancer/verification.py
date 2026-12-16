@@ -590,7 +590,8 @@ def _evaluated(
         benchmark=portfolio.universe.benchmark_weights,
         covariance=state.covariance,
         betas={
-            ticker: to_decimal(asset.beta) for ticker, asset in assets.items()
+            ticker: to_decimal(asset.require_beta())
+            for ticker, asset in assets.items()
         },
         factors={
             ticker: {

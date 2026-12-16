@@ -413,7 +413,9 @@ def build_problem(
         expected_returns=expected,
         benchmark_weights=benchmark,
         constraints=tuple(constraints),
-        betas=tuple(asset.beta for asset in _in_order(validated, tickers)),
+        betas=tuple(
+            asset.require_beta() for asset in _in_order(validated, tickers)
+        ),
         sectors=tuple(portfolio.universe.sector_by_ticker[t] for t in tickers),
         factor_scores=_factor_matrix(validated.market_data.assets, tickers),
         risk_free_rate=validated.calculation_config.risk_free_rate_annual,
