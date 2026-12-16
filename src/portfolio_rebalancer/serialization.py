@@ -20,7 +20,12 @@ from portfolio_rebalancer.metrics import (
     MetricComparison,
     SectorRow,
 )
-from portfolio_rebalancer.models import ConstraintUnit, Diagnostic, Rounding
+from portfolio_rebalancer.models import (
+    ConstraintUnit,
+    Diagnostic,
+    Rounding,
+    canonical_diagnostics,
+)
 from portfolio_rebalancer.money import round_measured
 from portfolio_rebalancer.relaxation import Relaxation, RelaxationProposal
 from portfolio_rebalancer.verification import Check, ComplianceReport
@@ -311,21 +316,28 @@ def build_ok_response(
     assumptions: Sequence[str],
     warnings: Sequence[Diagnostic],
     rounding: Rounding,
-    analysis: Analysis | None = None,
-    gains: GainLossSummary | None = None,
-    execution: ExecutionPlan | None = None,
-    objective: str | None = None,
+    analysis: Analysis,
+    gains: GainLossSummary,
+    execution: ExecutionPlan,
+    objective: str | None,
     note: str = "",
 ) -> dict[str, object]:
-    """Assemble the ``OK`` envelope around the rounded, rechecked book.
+    """Assemble the complete ``OK`` envelope around the rounded, rechecked book.
 
-    The trade list, the compliance check, and — when ``analysis`` is supplied —
-    the metrics, sector weights and factor exposures all describe the same
-    rounded book. An empty object is never published for a part that was not
-    computed: ``null`` says "not measured", while ``{}`` would claim an analysis
-    nobody performed. An ``OK`` status is refused unless every check passed,
-    because a proposal that is knowingly non-compliant is exactly what §4.6
-    forbids.
+    Every analysis section is required: the metrics, sector and factor blocks,
+    the realised gain/loss summary and the execution notes describe the same
+    rounded book as the trades and the recheck. An empty object is never
+    published for a part that was not computed — an unavailable individual
+    figure is ``null`` inside its block with a warning naming the condition,
+    while the block itself is always present. Requiring the three analysis
+    objects (rather than defaulting them to ``None``) means a caller cannot
+    accidentally emit an ``OK`` whose analysis is missing or half-assembled.
+    An ``OK`` status is refused unless every check passed, because a proposal
+    that is knowingly non-compliant is exactly what §4.6 forbids.
+
+    Warnings are put through the canonical ordering here, so the published
+    array is a function of the facts and not of which stage happened to append
+    first.
     """
 
     if not report.all_satisfied:
@@ -335,7 +347,7 @@ def build_ok_response(
             status="OK",
             data_timestamp=data_timestamp,
             assumptions=list(assumptions),
-            warnings=warnings,
+            warnings=canonical_diagnostics(warnings),
             errors=None,
             rationale=_ok_rationale(
                 trades,
@@ -350,23 +362,11 @@ def build_ok_response(
             _trade_payload(trade, rounding.money_decimals, rounding.weight_decimals)
             for trade in trades
         ],
-        "constraint_compliance_check": {
-            "all_satisfied": True,
-            "rechecked_after_rounding": True,
-            "checks": [
-                _check_payload(
-                    check, rounding.money_decimals, rounding.weight_decimals
-                )
-                for check in report.checks
-            ],
-        },
-    }
-    if analysis is not None:
-        response["pre_post_metrics"] = {
+        "pre_post_metrics": {
             name: _metric_payload(block, rounding.metric_decimals)
             for name, block in analysis.metrics.values.items()
-        }
-        response["sector_exposures_pre_post"] = [
+        },
+        "sector_exposures_pre_post": [
             {
                 "sector": row.sector,
                 "pre": _measured(row.pre, rounding.weight_decimals),
@@ -381,19 +381,28 @@ def build_ok_response(
                 "delta": _measured(row.delta, rounding.weight_decimals),
             }
             for row in analysis.sectors.rows
-        ]
-        response["factor_exposures"] = {
+        ],
+        "factor_exposures": {
             name: _factor_payload(row, rounding.weight_decimals)
             for name, row in analysis.factors.rows.items()
-        }
-    if gains is not None:
-        response["realized_gain_loss_summary"] = _gain_loss_payload(
+        },
+        "realized_gain_loss_summary": _gain_loss_payload(
             gains, rounding.money_decimals
-        )
-    if execution is not None:
-        response["execution_notes"] = _execution_payload(
+        ),
+        "constraint_compliance_check": {
+            "all_satisfied": True,
+            "rechecked_after_rounding": True,
+            "checks": [
+                _check_payload(
+                    check, rounding.money_decimals, rounding.weight_decimals
+                )
+                for check in report.checks
+            ],
+        },
+        "execution_notes": _execution_payload(
             execution, rounding.money_decimals, rounding.metric_decimals
-        )
+        ),
+    }
     return response
 
 
