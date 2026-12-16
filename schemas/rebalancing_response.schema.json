@@ -79,6 +79,109 @@
       "items": {"$ref": "#/$defs/diagnostic"}
     }
   },
+  "allOf": [
+    {
+      "if": {
+        "required": ["status"],
+        "properties": {"status": {"const": "OK"}}
+      },
+      "then": {
+        "properties": {
+          "data_timestamp": {"type": "string"},
+          "errors": {"type": "null"},
+          "constraint_relaxation_proposal": {"type": "null"},
+          "pre_post_metrics": {"type": "object"},
+          "sector_exposures_pre_post": {"type": "array"},
+          "factor_exposures": {"type": "object"},
+          "realized_gain_loss_summary": {"type": "object"},
+          "constraint_compliance_check": {
+            "type": "object",
+            "properties": {
+              "all_satisfied": {"const": true},
+              "rechecked_after_rounding": {"const": true},
+              "checks": {"minItems": 1}
+            }
+          },
+          "execution_notes": {
+            "type": "object",
+            "properties": {"human_review_required": {"const": true}}
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "required": ["status"],
+        "properties": {"status": {"not": {"const": "OK"}}}
+      },
+      "then": {
+        "properties": {
+          "proposed_trades": {"maxItems": 0},
+          "constraint_compliance_check": {"type": "null"},
+          "pre_post_metrics": {"type": "null"},
+          "sector_exposures_pre_post": {"type": "null"},
+          "factor_exposures": {"type": "null"},
+          "realized_gain_loss_summary": {"type": "null"},
+          "execution_notes": {"type": "null"}
+        }
+      }
+    },
+    {
+      "if": {
+        "required": ["status"],
+        "properties": {"status": {"const": "INFEASIBLE"}}
+      },
+      "then": {
+        "properties": {
+          "constraint_relaxation_proposal": {
+            "type": "object",
+            "properties": {"requires_user_approval": {"const": true}}
+          }
+        }
+      },
+      "else": {
+        "properties": {"constraint_relaxation_proposal": {"type": "null"}}
+      }
+    },
+    {
+      "if": {
+        "required": ["status"],
+        "properties": {
+          "status": {
+            "enum": [
+              "INPUT_ERROR",
+              "DATA_INSUFFICIENT",
+              "OPTIMIZATION_FAILED",
+              "NUMERICAL_ERROR",
+              "OUTPUT_VALIDATION_FAILED"
+            ]
+          }
+        }
+      },
+      "then": {
+        "properties": {"errors": {"type": "array", "minItems": 1}}
+      }
+    },
+    {
+      "if": {
+        "required": ["status"],
+        "properties": {
+          "status": {
+            "enum": [
+              "OK",
+              "INFEASIBLE",
+              "DATA_INSUFFICIENT",
+              "OPTIMIZATION_FAILED",
+              "NUMERICAL_ERROR"
+            ]
+          }
+        }
+      },
+      "then": {
+        "properties": {"data_timestamp": {"type": "string"}}
+      }
+    }
+  ],
   "$defs": {
     "nullableNumber": {
       "type": ["number", "null"]

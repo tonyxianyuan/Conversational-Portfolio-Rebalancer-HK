@@ -204,6 +204,8 @@ Every response contains all keys below. On `OK`, proposal objects are populated 
 
 **Value-disclosure boundary.** The two diagnostic arrays differ on purpose. `errors` may quote the value that was rejected, because a rejection is useless to the caller without the offending input. `warnings` must not: a warning carries a stable `code`, a message that describes the condition, and a `field_path`, and nothing that reproduces the value. This is the fixed boundary for both arrays, not a preference, and it narrows rather than relaxes the rule that no response leaks client data.
 
+**Schema-enforced status conditionals.** The response schema encodes the status rules above with JSON Schema `if`/`then`, so an illegal status-and-field combination fails validation instead of reaching a caller: `OK` carries `errors: null`, no relaxation proposal, a timestamp, non-null analysis sections, `constraint_compliance_check.all_satisfied: true`, `rechecked_after_rounding: true`, and `human_review_required: true`; a non-`OK` response carries no proposed trades, a null compliance check, and null analysis objects; only `INFEASIBLE` carries a `constraint_relaxation_proposal`, with `requires_user_approval: true`; every non-`OK` status other than `INFEASIBLE` carries a non-empty `errors` array; and every status reached after input validation carries a timestamp (only `INPUT_ERROR` and `OUTPUT_VALIDATION_FAILED` may have `data_timestamp: null`, because no valid timestamp may exist at that point).
+
 ### 4.1 Proposed Trades
 
 Each item requires:
