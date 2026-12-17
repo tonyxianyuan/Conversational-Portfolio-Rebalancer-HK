@@ -8,21 +8,14 @@
 
 **State your objective in plain English; get back a mathematically verified, whole-board-lot rebalancing plan for a Hong Kong equity portfolio — with every figure computed, verified, and schema-validated in code.**
 
-![Python 3.12–3.14](https://img.shields.io/badge/Python-3.12%E2%80%933.14-3776AB?style=flat-square\&logo=python\&logoColor=white)
-
-![uv](https://img.shields.io/badge/deps-uv.lock-DE5FE9?style=flat-square\&logo=uv\&logoColor=white)
-
-![Pydantic v2](https://img.shields.io/badge/Pydantic-v2-E92063?style=flat-square\&logo=pydantic\&logoColor=white)
-
-![CVXPY](https://img.shields.io/badge/CVXPY-convex%20optimization-2E7D32?style=flat-square)
-
-![JSON Schema 2020-12](https://img.shields.io/badge/JSON%20Schema-2020--12-475569?style=flat-square)
-
+[![Python 3.12–3.14](https://img.shields.io/badge/Python-3.12%E2%80%933.14-3776AB?style=flat-square&logo=python&logoColor=white)](https://www.python.org/)
+[![uv](https://img.shields.io/badge/deps-uv.lock-DE5FE9?style=flat-square&logo=uv&logoColor=white)](https://docs.astral.sh/uv/)
+[![Pydantic v2](https://img.shields.io/badge/Pydantic-v2-E92063?style=flat-square&logo=pydantic&logoColor=white)](https://docs.pydantic.dev/)
+[![CVXPY](https://img.shields.io/badge/CVXPY-convex%20optimization-2E7D32?style=flat-square)](https://www.cvxpy.org/)
+[![JSON Schema 2020-12](https://img.shields.io/badge/JSON%20Schema-2020--12-475569?style=flat-square)](https://json-schema.org/draft/2020-12)
 ![Market](https://img.shields.io/badge/market-HK%20equities%20%C2%B7%20HKD-B91C1C?style=flat-square)
-
 ![Tests](https://img.shields.io/badge/tests-793-2E7D32?style=flat-square)
-
-![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg?style=flat-square)
+[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg?style=flat-square)](LICENSE)
 
 > **Decision support only.** Not investment, legal, or tax advice. No orders are routed, no broker is contacted, no performance is guaranteed, and every proposal requires human review prior to execution.
 
